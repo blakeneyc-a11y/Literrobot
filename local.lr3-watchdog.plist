@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.lr3-watchdog</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_MAC_USERNAME/.local/bin/uv</string>
+    <string>run</string>
+    <string>/Users/YOUR_MAC_USERNAME/lr3-watchdog/lr3_watchdog.py</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>LR_EMAIL</key><string>YOUR_WHISKER_EMAIL</string>
+    <key>LR_NTFY_TOPIC</key><string>YOUR_NTFY_TOPIC</string>
+    <key>LR_DRY_RUN</key><string>0</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>StandardOutPath</key><string>/Users/YOUR_MAC_USERNAME/lr3-watchdog/watchdog.log</string>
+  <key>StandardErrorPath</key><string>/Users/YOUR_MAC_USERNAME/lr3-watchdog/watchdog.log</string>
+</dict>
+</plist>

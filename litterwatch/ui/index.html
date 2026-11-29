@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LitterWatch</title>
+<style>
+:root {
+  --bg: #f5f5f7; --card: #ffffff; --line: rgba(0,0,0,.08); --text: #1d1d1f; --sub: #6e6e73; --faint: #a1a1a6;
+  --accent: #0a84ff; --accent-ink: #fff; --field: #ffffff; --field-line: rgba(0,0,0,.14); --hover: rgba(0,0,0,.04);
+  --ok: #30a46c; --ok-bg: #e9f6ef; --info: #0a84ff; --info-bg: #e8f2ff; --warn: #c27c0e; --warn-bg: #fdf3e1;
+  --bad: #d93f3f; --bad-bg: #fdecec; --idle: #8e8e93; --idle-bg: #efeff1;
+  --shadow: 0 1px 2px rgba(0,0,0,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e; --card: #2c2c2e; --line: rgba(255,255,255,.08); --text: #f5f5f7; --sub: #98989d; --faint: #6e6e73;
+    --accent: #0a84ff; --field: #1c1c1e; --field-line: rgba(255,255,255,.16); --hover: rgba(255,255,255,.05);
+    --ok: #3dd68c; --ok-bg: rgba(61,214,140,.13); --info: #4ea4ff; --info-bg: rgba(78,164,255,.14);
+    --warn: #f5b64a; --warn-bg: rgba(245,182,74,.14); --bad: #ff6b6b; --bad-bg: rgba(255,107,107,.14);
+    --idle: #98989d; --idle-bg: rgba(152,152,157,.14); --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none; user-select: none; cursor: default; overflow: hidden;
+}
+button, input, select { font: inherit; color: inherit; }
+.app { display: flex; flex-direction: column; height: 100%; }
+
+/* header */
+header { padding: 14px 16px 10px; display: flex; align-items: center; gap: 10px; }
+.logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); display: grid; place-items: center; flex: none; }
+.logo svg { width: 18px; height: 18px; fill: #fff; }
+.title { flex: 1; min-width: 0; }
+.title b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title span { color: var(--sub); font-size: 11.5px; }
+.iconbtn { width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; display: grid; place-items: center; color: var(--sub); }
+.iconbtn:hover { background: var(--hover); color: var(--text); }
+.iconbtn svg { width: 16px; height: 16px; }
+
+/* tabs */
+.tabs { margin: 0 16px 10px; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--idle-bg); border-radius: 8px; padding: 2px; }
+.tabs button { border: 0; background: transparent; border-radius: 6px; padding: 4px 0; font-size: 12px; font-weight: 500; color: var(--sub); }
+.tabs button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+
+main { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+main::-webkit-scrollbar { width: 0; }
+.view { display: none; }
+.view.on { display: block; }
+
+.card { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.card + .card, .card + .label, .stats + .card, .card + .stats, .hero + .card, .hero + .actions, .actions + .stats { margin-top: 10px; }
+.label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--sub); margin: 16px 4px 6px; }
+
+/* hero */
+.hero { border-radius: 14px; padding: 16px; display: flex; gap: 14px; align-items: flex-start; background: var(--tone-bg); border: 1px solid var(--line); }
+.hero .dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--tone); flex: none; }
+.hero .dot svg { width: 24px; height: 24px; stroke: #fff; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.hero h1 { margin: 2px 0 2px; font-size: 17px; font-weight: 650; color: var(--text); }
+.hero p { margin: 0; color: var(--sub); }
+.pips { display: flex; gap: 4px; margin-top: 10px; }
+.pips i { height: 4px; flex: 1; border-radius: 2px; background: color-mix(in srgb, var(--tone) 22%, transparent); }
+.pips i.done { background: var(--tone); }
+.pips i.now { background: var(--tone); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.spin { animation: spin 2.4s linear infinite; transform-origin: 50% 50%; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin, .pips i.now { animation: none; } }
+.tone-ok { --tone: var(--ok); --tone-bg: var(--ok-bg); }
+.tone-info { --tone: var(--info); --tone-bg: var(--info-bg); }
+.tone-warn { --tone: var(--warn); --tone-bg: var(--warn-bg); }
+.tone-bad { --tone: var(--bad); --tone-bg: var(--bad-bg); }
+.tone-idle { --tone: var(--idle); --tone-bg: var(--idle-bg); }
+
+/* buttons */
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn { border: 1px solid var(--line); background: var(--card); border-radius: 9px; padding: 8px 10px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: var(--shadow); }
+.btn:hover:not(:disabled) { background: color-mix(in srgb, var(--card) 92%, var(--text)); }
+.btn:active:not(:disabled) { transform: translateY(.5px); }
+.btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; grid-column: 1 / -1; }
+.btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, #000); }
+.btn.danger { color: var(--bad); }
+.btn.confirming { background: var(--bad); color: #fff; border-color: transparent; }
+.btn.small { padding: 5px 10px; font-size: 12px; }
+.btn:disabled { opacity: .45; }
+.btn.wide { width: 100%; }
+
+/* stats */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stats .card { margin: 0; }
+.stat { padding: 10px 12px; }
+.stat small { display: block; color: var(--sub); font-size: 11px; }
+.stat b { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stat b em { font-style: normal; font-size: 12px; font-weight: 500; color: var(--sub); margin-left: 1px; }
+.bar { height: 4px; border-radius: 2px; background: var(--idle-bg); margin-top: 6px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--ok); border-radius: 2px; }
+
+/* rows */
+.row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-height: 44px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row .grow { flex: 1; min-width: 0; }
+.row .hint { display: block; color: var(--sub); font-size: 11.5px; margin-top: 1px; }
+.row.link { cursor: pointer; }
+.row.link:hover { background: var(--hover); }
+
+/* switch */
+.switch { position: relative; width: 34px; height: 20px; flex: none; }
+.switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; z-index: 1; }
+.switch span { position: absolute; inset: 0; border-radius: 10px; background: var(--field-line); transition: background .18s; }
+.switch span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .18s; }
+.switch input:checked + span { background: var(--ok); }
+.switch input:checked + span::after { transform: translateX(14px); }
+.switch input:disabled + span { opacity: .5; }
+
+/* segmented */
+.seg { display: inline-grid; grid-auto-flow: column; background: var(--idle-bg); border-radius: 7px; padding: 2px; }
+.seg button { border: 0; background: transparent; border-radius: 5px; padding: 3px 9px; font-size: 12px; color: var(--sub); }
+.seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+
+/* stepper */
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--field-line); border-radius: 7px; overflow: hidden; background: var(--field); }
+.stepper button { border: 0; background: transparent; width: 26px; height: 24px; font-size: 15px; color: var(--sub); }
+.stepper button:hover { background: var(--hover); color: var(--text); }
+.stepper output { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+
+input[type=text], input[type=email], input[type=password], select {
+  width: 100%; border: 1px solid var(--field-line); background: var(--field); border-radius: 7px; padding: 6px 9px; outline: none;
+  -webkit-user-select: text; user-select: text;
+}
+input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+select { width: auto; padding: 4px 8px; }
+.check { display: flex; gap: 10px; align-items: flex-start; }
+.check input { margin: 2px 0 0; accent-color: var(--ok); width: 15px; height: 15px; }
+
+/* activity */
+.day { font-size: 11px; font-weight: 600; color: var(--sub); text-transform: uppercase; letter-spacing: .04em; margin: 14px 4px 6px; }
+.day:first-child { margin-top: 2px; }
+.ev { display: flex; gap: 10px; padding: 9px 12px; align-items: flex-start; }
+.ev + .ev { border-top: 1px solid var(--line); }
+.ev .ico { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: var(--tone-bg); flex: none; }
+.ev .ico svg { width: 13px; height: 13px; stroke: var(--tone); fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.ev .txt { flex: 1; min-width: 0; }
+.ev time { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.empty { text-align: center; color: var(--sub); padding: 36px 12px; }
+.filters { display: flex; gap: 6px; margin-bottom: 4px; }
+
+/* sign in */
+.signin { padding: 26px 8px 8px; text-align: center; }
+.signin .logo { width: 56px; height: 56px; border-radius: 14px; margin: 0 auto 14px; }
+.signin .logo svg { width: 32px; height: 32px; }
+.signin h1 { font-size: 18px; margin: 0 0 4px; }
+.signin p { color: var(--sub); margin: 0 0 18px; }
+.signin form { text-align: left; display: grid; gap: 10px; }
+.signin label { font-size: 12px; color: var(--sub); display: grid; gap: 4px; }
+.note { font-size: 11.5px; color: var(--sub); text-align: center; margin-top: 12px; }
+.error { color: var(--bad); font-size: 12px; text-align: center; min-height: 16px; }
+
+.foot { color: var(--faint); font-size: 11px; text-align: center; margin-top: 14px; }
+.toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%) translateY(10px); background: var(--text); color: var(--bg); padding: 6px 12px; border-radius: 8px; font-size: 12px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; }
+.toast.on { opacity: .92; transform: translateX(-50%); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo"><svg viewBox="0 0 24 24"><path d="M12 13c-2.8 0-6 3.1-6 5.6 0 1.6 1.2 2.4 2.7 2.4 1.3 0 2.1-.7 3.3-.7s2 .7 3.3.7c1.5 0 2.7-.8 2.7-2.4 0-2.5-3.2-5.6-6-5.6zM5.2 12.4c1.3-.4 1.9-2.1 1.3-3.7S4.6 6.2 3.3 6.6 1.4 8.7 2 10.3s1.9 2.5 3.2 2.1zm4-3.9c1.6-.3 2.5-2.2 2.1-4.1S9.5 1.3 7.9 1.7 5.4 3.9 5.8 5.8s1.8 3 3.4 2.7zm5.6 0c1.6.3 3-.8 3.4-2.7s-.5-3.8-2.1-4.1-3.1 1-3.5 2.9.6 3.6 2.2 3.9zm7.9 1.8c.6-1.6 0-3.3-1.3-3.7s-2.6.5-3.2 2.1-.1 3.3 1.3 3.7 2.6-.5 3.2-2.1z"/></svg></div>
+    <div class="title"><b id="robotName">LitterWatch</b><span id="checked">Starting…</span></div>
+    <button class="iconbtn" id="refreshBtn" title="Check now"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></button>
+  </header>
+  <nav class="tabs" id="tabs">
+    <button data-tab="status" class="on">Status</button>
+    <button data-tab="activity">Activity</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <main>
+    <section class="view on" id="v-status"></section>
+    <section class="view" id="v-activity"></section>
+    <section class="view" id="v-settings"></section>
+    <section class="view" id="v-signin"></section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const send = (msg) => { try { window.webkit.messageHandlers.lw.postMessage(JSON.stringify(msg)); } catch (e) { demoHandle(msg); } };
+
+let S = null;          // latest state from the app
+let tab = "status";
+let actFilter = "all";
+let editing = false;   // don't redraw settings while a field has focus
+
+const ICON = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  loop: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/>',
+  alert: '<path d="M12 8v5"/><path d="M12 16.5v.5"/><path d="M10.3 3.9L2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  power: '<path d="M12 3v8"/><path d="M6.3 7.2a8 8 0 1 0 11.4 0"/>',
+  wifi: '<path d="M3 3l18 18"/><path d="M8.5 16.4a5 5 0 0 1 7 0"/><path d="M5 12.9a10 10 0 0 1 4.2-2.5M19 12.9a10 10 0 0 0-2.9-2"/><path d="M12 20h.01"/>',
+  dots: '<path d="M6 12h.01M12 12h.01M18 12h.01"/>',
+  sparkle: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  hand: '<path d="M12 5v14M5 12h14"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
+  play: '<path d="M7 5l11 7-11 7z"/>',
+};
+const svg = (name, cls = "") => `<svg viewBox="0 0 24 24" class="${cls}">${ICON[name]}</svg>`;
+
+const PHASE = {
+  ok:         { tone: "ok",   icon: "check", title: "All good" },
+  cleaning:   { tone: "info", icon: "loop",  title: "Cleaning", spin: true },
+  stuck:      { tone: "warn", icon: "alert", title: "Stuck" },
+  fixing:     { tone: "warn", icon: "loop",  title: "Fixing it", spin: true },
+  gaveup:     { tone: "bad",  icon: "alert", title: "Needs you" },
+  off:        { tone: "idle", icon: "power", title: "Turned off" },
+  offline:    { tone: "idle", icon: "wifi",  title: "Offline" },
+  error:      { tone: "bad",  icon: "alert", title: "Can't connect" },
+  connecting: { tone: "idle", icon: "dots",  title: "Connecting" },
+  starting:   { tone: "idle", icon: "dots",  title: "Starting" },
+};
+
+function ago(t) {
+  if (!t) return "never";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+  if (s < 10) return "just now";
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return clock(t);
+}
+function clock(t) { return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+function dayName(t) {
+  const d = new Date(t * 1000), now = new Date();
+  const k = (x) => x.toDateString();
+  if (k(d) === k(now)) return "Today";
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (k(d) === k(y)) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" });
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 1800); }
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/* ---------- status ---------- */
+function renderStatus() {
+  const r = S.robot, st = S.settings, p = PHASE[S.phase] || PHASE.starting;
+  const busy = S.busy, fixing = S.phase === "fixing";
+  let pips = "";
+  if (fixing) {
+    pips = '<div class="pips">' + Array.from({ length: st.max_restarts }, (_, i) =>
+      `<i class="${i + 1 < S.fixAttempt ? "done" : i + 1 === S.fixAttempt ? "now" : ""}"></i>`).join("") + "</div>";
+  }
+  const lastFix = S.lastFix
+    ? `${dayName(S.lastFix.t) === "Today" ? "" : dayName(S.lastFix.t) + " "}${clock(S.lastFix.t)} · ${plural(S.lastFix.restarts, "restart")} · ${S.lastFix.ok ? "worked" : "didn't work"}`
+    : "None yet";
+  const needsFix = S.phase === "stuck" || S.phase === "gaveup";
+  const dis = !r || !!busy || fixing ? "disabled" : "";
+  const on = r ? r.on : true;
+  const drawer = r ? r.drawer : 0;
+  const drawerColor = drawer >= 90 ? "var(--bad)" : drawer >= 70 ? "var(--warn)" : "var(--ok)";
+
+  $("#v-status").innerHTML = `
+    <div class="hero tone-${p.tone}">
+      <div class="dot">${svg(p.icon, p.spin ? "spin" : "")}</div>
+      <div class="grow" style="flex:1">
+        <h1>${esc(p.title)}</h1>
+        <p>${esc(S.message || (r ? r.text : ""))}</p>
+        ${pips}
+      </div>
+    </div>
+
+    <div class="actions" style="margin-top:10px">
+      ${needsFix ? `<button class="btn primary" data-act="fix" ${dis}>${svg("loop")}${S.phase === "gaveup" ? "Try again" : "Restart until it finishes"}</button>` : ""}
+      <button class="btn" data-act="clean" ${dis || (!on ? "disabled" : "")}>${svg("play")}Clean now</button>
+      <button class="btn" data-act="power" data-val="${on ? 0 : 1}" ${dis}>${svg("power")}${on ? "Turn off" : "Turn on"}</button>
+    </div>
+
+    <div class="stats" style="margin-top:10px">
+      <div class="card stat"><small>Drawer</small><b>${r ? drawer : "–"}<em>%</em></b><div class="bar"><i style="width:${drawer}%;background:${drawerColor}"></i></div></div>
+      <div class="card stat"><small>Cycles</small><b>${r ? r.cycles : "–"}<em>/${r ? r.capacity : ""}</em></b></div>
+      <div class="card stat"><small>Restarts today</small><b>${S.restartsToday}<em>/${st.max_restarts_per_day}</em></b></div>
+    </div>
+
+    <div class="label">Automatic fixing</div>
+    <div class="card">
+      <div class="row">
+        <div class="grow">Restart when it gets stuck
+          <span class="hint">${st.fix_codes.length ? `${esc(st.fix_codes.map((c) => S.fixable[c]).join(", "))}. Up to ${plural(st.max_restarts, "restart")} each time.` : "No faults chosen in Settings."}</span></div>
+        <label class="switch"><input type="checkbox" data-setting="auto_fix" ${st.auto_fix ? "checked" : ""}><span></span></label>
+      </div>
+      <div class="row"><div class="grow">Last fix</div><span style="color:var(--sub)">${esc(lastFix)}</span></div>
+    </div>
+
+    <div class="label">Robot</div>
+    <div class="card">
+      <div class="row"><div class="grow">Clean delay<span class="hint">Wait after the cat leaves</span></div>
+        <div class="seg">${[3, 7, 15].map((m) => `<button data-act="waitTime" data-val="${m}" class="${r && r.waitTime === m ? "on" : ""}" ${dis}>${m} min</button>`).join("")}</div></div>
+      <div class="row"><div class="grow">Night light</div>
+        <label class="switch"><input type="checkbox" data-robot="nightLight" ${r && r.nightLight ? "checked" : ""} ${dis}><span></span></label></div>
+      <div class="row"><div class="grow">Panel lock<span class="hint">Stops the buttons on the robot working</span></div>
+        <label class="switch"><input type="checkbox" data-robot="panelLock" ${r && r.panelLock ? "checked" : ""} ${dis}><span></span></label></div>
+      <div class="row"><div class="grow">Drawer gauge<span class="hint">Reset after emptying the drawer</span></div>
+        <button class="btn small" data-act="resetDrawer" data-confirm="Confirm" ${dis}>Reset</button></div>
+    </div>`;
+}
+
+/* ---------- activity ---------- */
+const FAULT_HINT = {
+  OTF: "The motor strained turning the globe. The one you've been seeing.",
+  DPF: "The globe didn't reach the emptying position.",
+  HPF: "The globe didn't get back to its resting position.",
+  DHF: "Both of the above.",
+};
+const EV = {
+  restart: { tone: "warn", icon: "loop" }, fault: { tone: "warn", icon: "alert" }, notify: { tone: "info", icon: "bell" },
+  action: { tone: "info", icon: "hand" }, status: { tone: "idle", icon: "dots" }, error: { tone: "bad", icon: "alert" },
+  info: { tone: "idle", icon: "info" },
+};
+function renderActivity() {
+  const want = { all: null, fixes: ["restart", "fault", "notify"], mine: ["action"] }[actFilter];
+  const items = S.history.filter((h) => !want || want.includes(h.kind));
+  let html = `<div class="filters"><div class="seg">${[["all", "Everything"], ["fixes", "Fixes"], ["mine", "My actions"]]
+    .map(([k, l]) => `<button data-filter="${k}" class="${actFilter === k ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+  if (!items.length) {
+    html += `<div class="empty">Nothing yet. Restarts, faults and changes you make show up here.</div>`;
+  } else {
+    let day = null, open = false;
+    for (const h of items) {
+      const d = dayName(h.t);
+      if (d !== day) { if (open) html += "</div>"; html += `<div class="day">${esc(d)}</div><div class="card">`; day = d; open = true; }
+      const e = EV[h.kind] || EV.info;
+      html += `<div class="ev tone-${e.tone}"><div class="ico">${svg(e.icon)}</div><div class="txt">${esc(h.text)}</div><time>${clock(h.t)}</time></div>`;
+    }
+    if (open) html += "</div>";
+  }
+  html += `<div class="foot"><a href="#" data-act-app="openLog" style="color:var(--sub)">Open the full log</a></div>`;
+  $("#v-activity").innerHTML = html;
+}
+
+/* ---------- settings ---------- */
+function stepper(key, val, unit, step = 1) {
+  return `<div class="stepper" data-step="${key}" data-by="${step}"><button data-d="-1">−</button><output>${val}${unit ? " " + unit : ""}</output><button data-d="1">+</button></div>`;
+}
+function sw(key, on) { return `<label class="switch"><input type="checkbox" data-setting="${key}" ${on ? "checked" : ""}><span></span></label>`; }
+function renderSettings() {
+  if (editing) return;
+  const st = S.settings, a = S.app || {};
+  const polls = [[30, "30 seconds"], [60, "minute"], [120, "2 minutes"], [300, "5 minutes"]];
+  $("#v-settings").innerHTML = `
+    <div class="label" style="margin-top:2px">Automatic fixing</div>
+    <div class="card">
+      <div class="row"><div class="grow">Restart when it gets stuck</div>${sw("auto_fix", st.auto_fix)}</div>
+      ${Object.entries(S.fixable).map(([code, name]) => `
+        <div class="row"><label class="check grow"><input type="checkbox" data-code="${code}" ${st.fix_codes.includes(code) ? "checked" : ""}>
+          <span>${esc(name)}<span class="hint">${esc(FAULT_HINT[code] || "")}</span></span></label></div>`).join("")}
+    </div>
+    <div class="card">
+      <div class="row"><div class="grow">Restarts per stuck cycle<span class="hint">Then it stops and tells you</span></div>${stepper("max_restarts", st.max_restarts, "")}</div>
+      <div class="row"><div class="grow">Restarts per day<span class="hint">A limit to spare the motor</span></div>${stepper("max_restarts_per_day", st.max_restarts_per_day, "")}</div>
+      <div class="row"><div class="grow">Time switched off</div>${stepper("off_seconds", st.off_seconds, "s", 5)}</div>
+      <div class="row"><div class="grow">Wait for a cycle to finish</div>${stepper("cycle_timeout_min", st.cycle_timeout_min, "min")}</div>
+      <div class="row"><div class="grow">Check the robot every</div>
+        <select data-setting="poll_seconds">${polls.map(([v, l]) => `<option value="${v}" ${st.poll_seconds === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    </div>
+
+    <div class="label">Notifications</div>
+    <div class="card">
+      <div class="row"><div class="grow">On this Mac</div>${sw("mac_notifications", st.mac_notifications)}</div>
+      <div class="row" style="display:block">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><div class="grow" style="flex:1">On your iPhone<span class="hint">Uses the free ntfy app. Subscribe to this topic in it.</span></div></div>
+        <div style="display:flex;gap:6px">
+          <input type="text" data-text="ntfy_topic" value="${esc(st.ntfy_topic)}" placeholder="Topic name" spellcheck="false">
+          <button class="btn small" data-act-app="newTopic" title="Make a random topic name">New</button>
+          <button class="btn small" data-act-app="testNotify" ${st.ntfy_topic || st.mac_notifications ? "" : "disabled"}>Test</button>
+        </div>
+      </div>
+      <div class="row"><div class="grow">When a stuck cycle is fixed</div>${sw("notify_fixed", st.notify_fixed)}</div>
+      <div class="row"><div class="grow">When it gives up</div>${sw("notify_gave_up", st.notify_gave_up)}</div>
+      <div class="row"><div class="grow">When the drawer is full</div>${sw("notify_drawer_full", st.notify_drawer_full)}</div>
+    </div>
+
+    <div class="label">This Mac</div>
+    <div class="card">
+      <div class="row"><div class="grow">Open at login</div><label class="switch"><input type="checkbox" data-app="openAtLogin" ${a.openAtLogin ? "checked" : ""}><span></span></label></div>
+      <div class="row"><div class="grow">Keep the Mac awake<span class="hint">LitterWatch can only help while the Mac is awake. The screen can still sleep.</span></div>${sw("keep_awake", st.keep_awake)}</div>
+    </div>
+
+    <div class="label">Account</div>
+    <div class="card">
+      <div class="row"><div class="grow">${esc(st.email || "Not signed in")}<span class="hint">Whisker account</span></div>
+        <button class="btn small danger" data-act-app="signOut" data-confirm="Sign out?">Sign out</button></div>
+    </div>
+    <div class="actions" style="margin-top:14px">
+      <button class="btn" data-act-app="openLog">Open log</button>
+      <button class="btn" data-act-app="quit">Quit LitterWatch</button>
+    </div>
+    <div class="foot">LitterWatch ${esc(a.version || "")} · Not made by Whisker</div>`;
+}
+
+/* ---------- sign in ---------- */
+function renderSignin() {
+  const v = $("#v-signin");
+  if (v.dataset.drawn) { $(".error", v).textContent = S.message || ""; return; }
+  v.dataset.drawn = 1;
+  v.innerHTML = `
+    <div class="signin">
+      <div class="logo">${$(".logo").innerHTML}</div>
+      <h1>Sign in to Whisker</h1>
+      <p>Use the account from the Whisker app.</p>
+      <form id="signinForm">
+        <label>Email<input type="email" id="email" autocomplete="username" required></label>
+        <label>Password<input type="password" id="password" autocomplete="current-password" required></label>
+        <div class="error">${esc(S.message || "")}</div>
+        <button class="btn primary wide" type="submit">Sign in</button>
+      </form>
+      <div class="note">Your password is kept in your Mac's Keychain and only sent to Whisker.</div>
+    </div>`;
+  $("#email").value = S.settings.email || "";
+  $("#signinForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    $(".error", v).textContent = "Signing in…";
+    send({ cmd: "signIn", email: $("#email").value.trim(), password: $("#password").value });
+    $("#password").value = "";
+  });
+}
+
+/* ---------- drawing ---------- */
+function render() {
+  if (!S) return;
+  const signin = S.phase === "signin";
+  $("#tabs").style.display = signin ? "none" : "";
+  $("#refreshBtn").style.visibility = signin ? "hidden" : "";
+  document.querySelectorAll(".view").forEach((v) => v.classList.remove("on"));
+  if (signin) {
+    $("#v-signin").classList.add("on");
+    $("#robotName").textContent = "LitterWatch";
+    $("#checked").textContent = "Not signed in";
+    renderSignin();
+    return;
+  }
+  delete $("#v-signin").dataset.drawn;
+  $("#robotName").textContent = S.robot ? S.robot.name : "LitterWatch";
+  $("#checked").textContent = S.busy ? "Working…" : `Checked ${ago(S.lastCheck)}`;
+  $("#v-" + tab).classList.add("on");
+  if (tab === "status") renderStatus();
+  else if (tab === "activity") renderActivity();
+  else renderSettings();
+}
+window.lwUpdate = (state) => { S = state; render(); };
+setInterval(() => { if (S && !S.busy && S.phase !== "signin") $("#checked").textContent = `Checked ${ago(S.lastCheck)}`; }, 5000);
+
+/* ---------- input ---------- */
+function setSetting(key, value) { S.settings[key] = value; send({ cmd: "settings", data: { [key]: value } }); }
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button, a, [data-tab]");
+  if (!t || t.disabled) return;
+  if (t.dataset.confirm && !t.classList.contains("confirming")) {
+    // Second click confirms: no pop-up dialogs.
+    t.dataset.label = t.textContent; t.textContent = t.dataset.confirm; t.classList.add("confirming");
+    setTimeout(() => { if (t.isConnected) { t.textContent = t.dataset.label; t.classList.remove("confirming"); } }, 3000);
+    return;
+  }
+  if (t.dataset.tab) {
+    tab = t.dataset.tab; editing = false;
+    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b === t));
+    render(); return;
+  }
+  if (t.dataset.filter) { actFilter = t.dataset.filter; renderActivity(); return; }
+  if (t.dataset.act) {
+    const v = t.dataset.val;
+    send({ cmd: "action", name: t.dataset.act, value: v === undefined ? null : Number(v) });
+    if (t.dataset.act === "waitTime") { S.robot.waitTime = Number(v); }
+    S.busy = t.dataset.act; render(); return;
+  }
+  if (t.dataset.actApp) {
+    e.preventDefault();
+    const a = t.dataset.actApp;
+    if (a === "newTopic") {
+      const chars = "abcdefghijkmnpqrstuvwxyz23456789";
+      const topic = "litterwatch-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => chars[b % chars.length]).join("");
+      editing = false; setSetting("ntfy_topic", topic); renderSettings(); toast("New topic made. Subscribe to it in ntfy.");
+      return;
+    }
+    if (a === "testNotify") toast("Test sent");
+    send({ cmd: a });
+    return;
+  }
+  if (t.dataset.d && t.parentElement.dataset.step) {
+    const box = t.parentElement, key = box.dataset.step, by = Number(box.dataset.by);
+    const limits = { max_restarts: [1, 30], max_restarts_per_day: [1, 100], off_seconds: [5, 120], cycle_timeout_min: [2, 30] }[key];
+    const v = Math.max(limits[0], Math.min(limits[1], S.settings[key] + Number(t.dataset.d) * by));
+    setSetting(key, v);
+    const u = { off_seconds: "s", cycle_timeout_min: "min" }[key];
+    $("output", box).textContent = u ? `${v} ${u}` : `${v}`;
+  }
+});
+if (document.getElementById("refreshBtn")) $("#refreshBtn").addEventListener("click", () => send({ cmd: "refresh" }));
+
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset.setting) {
+    setSetting(t.dataset.setting, t.type === "checkbox" ? t.checked : Number(t.value));
+    if (tab === "status") renderStatus();
+  } else if (t.dataset.code) {
+    const codes = new Set(S.settings.fix_codes);
+    t.checked ? codes.add(t.dataset.code) : codes.delete(t.dataset.code);
+    setSetting("fix_codes", [...codes]);
+  } else if (t.dataset.robot) {
+    send({ cmd: "action", name: t.dataset.robot, value: t.checked ? 1 : 0 });
+  } else if (t.dataset.app) {
+    send({ cmd: "app", key: t.dataset.app, value: t.checked });
+  } else if (t.dataset.text) {
+    setSetting(t.dataset.text, t.value.trim());
+  }
+});
+document.addEventListener("focusin", (e) => { if (e.target.matches("#v-settings input[type=text]")) editing = true; });
+document.addEventListener("focusout", (e) => { if (e.target.matches("#v-settings input[type=text]")) { editing = false; } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") send({ cmd: "close" }); });
+
+/* ---------- demo mode (opened in a browser, not in the app) ---------- */
+function demoHandle(msg) {
+  if (!window.__demo) return;
+  if (msg.cmd === "settings") Object.assign(S.settings, msg.data);
+}
+send({ cmd: "ready" });
+if (!window.webkit?.messageHandlers?.lw) {
+  window.__demo = true;
+  const phase = new URLSearchParams(location.search).get("phase") || "ok";
+  const now = Date.now() / 1000;
+  const texts = { ok: "Ready.", cleaning: "Clean cycle in progress.", stuck: "Over Torque Fault.", fixing: "Restarting: attempt 3 of 8.",
+    gaveup: "Still stuck after 8 restarts. Check the globe and base, then try again.", offline: "The robot isn't connected to the internet.",
+    off: "The robot is turned off.", error: "Can't reach Whisker. Retrying.", signin: "" };
+  const t0 = new URLSearchParams(location.search).get("tab");
+  if (t0) { tab = t0; document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t0)); }
+  window.lwUpdate({
+    phase, message: texts[phase], fixAttempt: 3, lastCheck: now - 25, restartsToday: 5, busy: null,
+    lastFix: { t: now - 3 * 3600, restarts: 2, ok: true },
+    robot: { name: "Litter-Robot", code: "RDY", text: "Ready", online: phase !== "offline", on: phase !== "off", drawer: 64, cycles: 19, capacity: 30, waitTime: 7, nightLight: true, panelLock: false },
+    history: [
+      { t: now - 300, kind: "restart", text: "Restart 3: Clean Cycle Complete." },
+      { t: now - 700, kind: "restart", text: "Restart 2: Over Torque Fault." },
+      { t: now - 1100, kind: "restart", text: "Restart 1: Over Torque Fault." },
+      { t: now - 1150, kind: "fault", text: "Over Torque Fault. Restarting automatically." },
+      { t: now - 1140, kind: "notify", text: "Litter-Robot fixed: Clean cycle finished after 3 restarts." },
+      { t: now - 5000, kind: "action", text: "Clean delay set to 7 minutes." },
+      { t: now - 90000, kind: "status", text: "Clean Cycle Complete" },
+      { t: now - 91000, kind: "info", text: "Connected to Litter-Robot." },
+    ],
+    settings: { email: "you@example.com", auto_fix: true, fix_codes: ["OTF"], max_restarts: 8, max_restarts_per_day: 20, off_seconds: 10,
+      cycle_timeout_min: 10, poll_seconds: 60, mac_notifications: true, ntfy_topic: "", notify_fixed: true, notify_gave_up: true,
+      notify_drawer_full: true, keep_awake: false },
+    fixable: { OTF: "Over-torque fault", DPF: "Dump position fault", HPF: "Home position fault", DHF: "Dump and home position fault" },
+    app: { version: "1.0.0", openAtLogin: true },
+  });
+}
+</script>
+</body>
+</html>

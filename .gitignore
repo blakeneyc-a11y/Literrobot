@@ -1,3 +1,6 @@
 __pycache__/
-watchdog.log
+build/
+dist/
+icon.iconset/
+assets/LitterWatch.icns
 .venv/

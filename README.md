@@ -1,48 +1,66 @@
-# Litter-Robot 3 watchdog
+# LitterWatch
 
-Runs on your Mac. Checks the robot every minute through Whisker's cloud. On an Over Torque Fault it turns
-the robot off and on, waits for the clean cycle, and repeats: up to 8 times per stuck cycle and 20 a day.
-It tells your phone if it gives up, and when a cycle completes after restarts.
+A menu bar app for the Litter-Robot 3. When the robot stops with an over-torque fault, LitterWatch turns it off and
+on again until the clean cycle finishes, and tells you if it can't.
 
-The Mac must be awake. A Mac mini or iMac set never to sleep is fine; a MacBook that sleeps with the lid
-shut is not.
+It also shows the robot's status and drawer level, starts a clean, and changes the clean delay, night light and
+panel lock.
 
-## Setup (about 10 minutes)
+Not made by or affiliated with Whisker. It uses the same cloud service as the Whisker app, through the open-source
+[pylitterbot](https://github.com/natekspencer/pylitterbot) library.
 
-1. Install uv (it handles Python and the library):
+## Install
 
-       curl -LsSf https://astral.sh/uv/install.sh | sh
+1. Download `LitterWatch.zip` from the [latest release](../../releases/latest) and unzip it.
+2. Drag **LitterWatch** into Applications and open it.
+3. macOS will say it can't check the app for malicious software (it isn't signed with a paid Apple developer
+   certificate). Click **Done**, then open **System Settings → Privacy & Security**, scroll down and click
+   **Open Anyway** next to LitterWatch. You only do this once.
+4. A paw appears in the menu bar and the sign-in panel opens. Sign in with your Whisker account.
 
-2. Put `lr3_watchdog.py` and `local.lr3-watchdog.plist` in a folder called `lr3-watchdog` in your home folder.
+The build is for Apple Silicon Macs (M1 and later), macOS 12 or newer.
 
-3. Store your Whisker password in the Keychain (it prompts for the password):
+## Using it
 
-       security add-generic-password -s litter-robot-watchdog -a you@example.com -w
+- **Click the paw** for status, controls, activity and settings. **Right-click** it to quit.
+- The paw changes while it's restarting the robot (circling arrows) and when it needs you (a warning triangle).
+- **Status:** what the robot is doing, Clean now, Turn on/off, drawer level, clean delay, night light, panel lock,
+  reset drawer gauge.
+- **Activity:** every fault, restart, notification and change, by day.
+- **Settings:** which faults to fix, how many restarts per stuck cycle and per day, how long it stays off, how long
+  to wait for a cycle, how often to check; notifications on the Mac and on your iPhone; open at login; keep the Mac
+  awake; sign out.
 
-4. Phone notifications: install the free **ntfy** app on your iPhone and subscribe to a topic with a long
-   random name (e.g. `lr3-` followed by 20 random letters). Anyone who knows the name can read the messages, so
-   don't make it guessable.
+### iPhone notifications
 
-5. Try it by hand first in dry-run mode (logs what it would do, sends no commands):
+Install the free [ntfy](https://apps.apple.com/app/ntfy/id1625396347) app. In LitterWatch's Settings, click
+**New** to make a private topic name, then subscribe to the same name in ntfy and click **Test**. Anyone who knows
+the topic name can read the messages, so keep it to yourself.
 
-       LR_EMAIL=you@example.com LR_DRY_RUN=1 ~/.local/bin/uv run ~/lr3-watchdog/lr3_watchdog.py
+## Limits
 
-   It should print `Watching <robot name> (status RDY)`. Ctrl-C to stop.
+- LitterWatch only works while the Mac is awake. Turn on **Keep the Mac awake** in Settings, or use a Mac that
+  doesn't sleep. A MacBook with the lid shut sleeps regardless.
+- Restarting a robot repeatedly works the motor harder. The per-cycle and daily limits are there for that. Repeated
+  over-torque faults with the right amount of litter usually mean a dirty or worn gear track on the globe, a globe
+  that isn't seated, or a tired motor.
+- Whisker can change its cloud service without notice, which could stop LitterWatch working until pylitterbot
+  catches up.
 
-6. Edit the plist: replace YOUR_MAC_USERNAME, YOUR_WHISKER_EMAIL and YOUR_NTFY_TOPIC. Then:
+## Your data
 
-       cp ~/lr3-watchdog/local.lr3-watchdog.plist ~/Library/LaunchAgents/
-       launchctl load ~/Library/LaunchAgents/local.lr3-watchdog.plist
+Your Whisker password is stored in the macOS Keychain and sent only to Whisker. Settings are in
+`~/Library/Application Support/LitterWatch/settings.json`; the log is `~/Library/Logs/LitterWatch.log`.
 
-   It now starts on login and restarts if it crashes. Log: `~/lr3-watchdog/watchdog.log`.
-   To stop it: `launchctl unload ~/Library/LaunchAgents/local.lr3-watchdog.plist`.
+## Building
 
-## Settings (environment variables in the plist)
+GitHub Actions builds the app on every push to `main` (`.github/workflows/build.yml`): logic tests, PyInstaller
+build, a self-test of the packaged app, then the `latest` release.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| LR_MAX_RESTARTS | 8 | Restarts per stuck cycle before giving up |
-| LR_MAX_RESTARTS_PER_DAY | 20 | Hard daily cap |
-| LR_POLL_SECONDS | 60 | How often it checks |
-| LR_CYCLE_TIMEOUT | 600 | Seconds to wait for a cycle after a restart |
-| LR_DRY_RUN | 0 | 1 = log only |
+To run from source on a Mac (Python 3.11+):
+
+    pip install -r requirements.txt
+    python main.py
+
+`python tests/test_core.py` runs the restart logic against a simulated robot. Open `litterwatch/ui/index.html` in a
+browser to see the interface with sample data (`?phase=fixing`, `?phase=gaveup`, `?tab=settings` ...).

@@ -1,7 +1,10 @@
 # PyInstaller build for the Mac app: pyinstaller --noconfirm LitterWatch.spec
+import sys
+
 from PyInstaller.utils.hooks import collect_submodules
 
-from litterwatch import __version__
+sys.path.insert(0, SPECPATH)  # noqa: F821 (set by PyInstaller)
+from litterwatch import __version__  # noqa: E402
 
 a = Analysis(
     ["main.py"],

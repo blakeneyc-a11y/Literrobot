@@ -311,14 +311,14 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
                   "title: document.querySelector('.signin h1') && document.querySelector('.signin h1').textContent})")
             self.web.evaluateJavaScript_completionHandler_(js, self.selftestResult)
         elif elapsed > 40:
-            print("SELFTEST FAIL: page never reported ready" if not self.ui_ready else "SELFTEST FAIL: no answer")
+            print("SELFTEST FAIL: page never reported ready" if not self.ui_ready else "SELFTEST FAIL: no answer", flush=True)
             os._exit(1)
 
     @objc.python_method
     def selftestResult(self, result, error):
         ok = error is None and result and json.loads(str(result)).get("signin")
         backend = type(keyring.get_keyring()).__module__
-        print(f"SELFTEST page={result} error={error} phase={self.wd.phase} keyring={backend}")
+        print(f"SELFTEST page={result} error={error} phase={self.wd.phase} keyring={backend}", flush=True)
         os._exit(0 if ok and self.wd.phase == "signin" and "macOS" in backend else 1)
 
 

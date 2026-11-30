@@ -37,6 +37,21 @@ Install the free [ntfy](https://apps.apple.com/app/ntfy/id1625396347) app. In Li
 **New** to make a private topic name, then subscribe to the same name in ntfy and click **Test**. Anyone who knows
 the topic name can read the messages, so keep it to yourself.
 
+### Updates
+
+LitterWatch checks for a new version every 6 hours (Settings → Updates; you can turn that off or click **Check
+now**). When there is one, a banner appears on the Status tab: click **Update**. It downloads the new version from
+this repository's releases, checks it (checksum, that it's LitterWatch, that it's newer, its code signature),
+replaces itself and reopens. LitterWatch has to be in a folder you can write to, such as Applications.
+
+### Reporting a problem
+
+Settings → Help → **Copy** next to Bug report. That copies a report to the clipboard: app and macOS versions, what
+LitterWatch is doing, the raw data Whisker sends about the robot, recent activity and the last 400 lines of the log.
+Your email, password, ntfy topic, the robot's serial number and account IDs are taken out. Add a line at the top
+saying what went wrong, and paste it to whoever is fixing it. A copy is kept in `~/Library/Logs/LitterWatch reports`.
+When LitterWatch can't connect or has given up, the same button is on the Status tab.
+
 ## Limits
 
 - LitterWatch only works while the Mac is awake. Turn on **Keep the Mac awake** in Settings, or use a Mac that
@@ -49,18 +64,20 @@ the topic name can read the messages, so keep it to yourself.
 
 ## Your data
 
-Your Whisker password is stored in the macOS Keychain and sent only to Whisker. Settings are in
+Your Whisker password is stored in the macOS Keychain (through Apple's `security` tool, so updates don't trigger Keychain prompts) and sent only to Whisker. Settings are in
 `~/Library/Application Support/LitterWatch/settings.json`; the log is `~/Library/Logs/LitterWatch.log`.
 
 ## Building
 
-GitHub Actions builds the app on every push to `main` (`.github/workflows/build.yml`): logic tests, PyInstaller
-build, a self-test of the packaged app, then the `latest` release.
+GitHub Actions builds the app on every push to `main` (`.github/workflows/build.yml`): tests, version
+1.0.<build number>, PyInstaller build, self-tests of the packaged app (its window and Keychain, and the updater
+downloading and checking the current release), then a release `v1.0.<n>` marked latest.
 
 To run from source on a Mac (Python 3.11+):
 
     pip install -r requirements.txt
     python main.py
 
-`python tests/test_core.py` runs the restart logic against a simulated robot. Open `litterwatch/ui/index.html` in a
+`python tests/test_core.py` runs the restart logic against a simulated robot; `python tests/test_report_updater.py`
+checks bug report redaction and the updater's version and checksum logic. Open `litterwatch/ui/index.html` in a
 browser to see the interface with sample data (`?phase=fixing`, `?phase=gaveup`, `?tab=settings` ...).

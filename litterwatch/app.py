@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import platform
 import plistlib
 import subprocess
 import sys
@@ -19,7 +20,6 @@ import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-import keyring
 import objc
 from AppKit import (
     NSApp,
@@ -33,6 +33,8 @@ from AppKit import (
     NSMenuItem,
     NSMinYEdge,
     NSPopover,
+    NSPasteboard,
+    NSPasteboardTypeString,
     NSPopoverBehaviorTransient,
     NSStatusBar,
     NSVariableStatusItemLength,
@@ -42,17 +44,22 @@ from Foundation import NSURL, NSMakeRect, NSObject, NSTimer
 from PyObjCTools import AppHelper
 from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration
 
-from litterwatch import __version__
+from litterwatch import __version__, report
 from litterwatch.core import Settings, Watchdog
+from litterwatch.updater import Updater
 
 APP = "LitterWatch"
-KEYCHAIN_SERVICE = "LitterWatch (Whisker account)"
+KEYCHAIN_SERVICE = "LitterWatch"
+SECURITY = "/usr/bin/security"
 SELFTEST = "--selftest" in sys.argv
 HOME = Path(os.environ.get("LITTERWATCH_HOME") or ("/tmp/litterwatch-selftest" if SELFTEST else Path.home()))
 SUPPORT = HOME / "Library/Application Support/LitterWatch"
 SETTINGS = SUPPORT / "settings.json"
 LOGFILE = HOME / "Library/Logs/LitterWatch.log"
 AGENT = HOME / "Library/LaunchAgents/local.litterwatch.plist"
+UPDATE_DIR = HOME / "Library/Caches/LitterWatch/update"
+UPDATE_EVERY = 6 * 3600
+REPORTS = HOME / "Library/Logs/LitterWatch reports"
 RESOURCES = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 POPOVER_SIZE = (360, 600)
 
@@ -69,12 +76,24 @@ ICONS = {  # SF Symbols, drawn as template images so they follow the menu bar's 
 log = logging.getLogger("litterwatch")
 
 
+# The password is kept in the login Keychain through Apple's `security` tool rather than
+# by the app itself. Keychain items remember which program created them; LitterWatch's
+# signature changes with every build, so items it created would make macOS ask for
+# permission again after each update. Items created by `security` don't.
+
 def get_password(email: str) -> str | None:
-    try:
-        return keyring.get_password(KEYCHAIN_SERVICE, email)
-    except Exception as e:
-        log.warning("Keychain read failed: %s", e)
-        return None
+    r = subprocess.run([SECURITY, "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", email, "-w"],
+                       capture_output=True, text=True)
+    return r.stdout.rstrip("\n") if r.returncode == 0 else None
+
+
+def set_password(email: str, password: str) -> None:
+    subprocess.run([SECURITY, "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", email, "-w", password],
+                   capture_output=True, check=True)
+
+
+def delete_password(email: str) -> None:
+    subprocess.run([SECURITY, "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", email], capture_output=True)
 
 
 def mac_notify(title: str, text: str) -> None:
@@ -105,6 +124,8 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
         self.ui_ready = False
         self.selftest_started = time.time()
         threading.Thread(target=self.runLoop, daemon=True).start()
+        self.updater = Updater(__version__, app_bundle(), UPDATE_DIR, on_available=self.announceUpdate)
+        self.next_update_check = time.time() + 30
 
         self.item = NSStatusBar.systemStatusBar().statusItemWithLength_(NSVariableStatusItemLength)
         button = self.item.button()
@@ -202,6 +223,7 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
         except Exception:
             return None
         snap["app"] = {"version": __version__, "openAtLogin": AGENT.exists(), "canOpenAtLogin": app_bundle() is not None}
+        snap["update"] = self.updater.snapshot()
         return json.dumps(snap)
 
     def push(self):
@@ -216,6 +238,10 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
     def tick_(self, timer):
         phase = self.wd.phase
         self.setIcon_(ICONS.get(phase, "pawprint.fill"))
+        if (self.settings.auto_update_check and not SELFTEST and time.time() >= self.next_update_check
+                and self.updater.state not in ("available", "downloading", "installing")):
+            self.next_update_check = time.time() + UPDATE_EVERY
+            self.inBackground(self.updater.check, True)
         if self.popover.isShown():
             self.push()
         if SELFTEST:
@@ -240,16 +266,13 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
         elif cmd == "signIn":
             email, password = msg.get("email", "").strip(), msg.get("password", "")
             if email and password:
-                keyring.set_password(KEYCHAIN_SERVICE, email, password)
+                set_password(email, password)
                 self.settings.email = email
                 self.settings.save(SETTINGS)
                 self.submit(self.wd.reconnect())
         elif cmd == "signOut":
             email = self.settings.email
-            try:
-                keyring.delete_password(KEYCHAIN_SERVICE, email)
-            except Exception:
-                pass
+            delete_password(email)
             self.submit(self.wd.sign_out()).add_done_callback(lambda _: self.settings.save(SETTINGS))
         elif cmd == "settings":
             before = self.settings.poll_seconds
@@ -266,6 +289,15 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
             self.later(self.wd.notify, "LitterWatch", "Test notification. Notifications are working.")
         elif cmd == "app" and msg.get("key") == "openAtLogin":
             self.setOpenAtLogin(bool(msg.get("value")))
+        elif cmd == "checkUpdate":
+            self.next_update_check = time.time() + UPDATE_EVERY
+            self.inBackground(self.updater.check, False)
+        elif cmd == "installUpdate":
+            self.inBackground(self.updater.install, lambda: AppHelper.callAfter(NSApp.terminate_, None))
+        elif cmd == "bugReport":
+            self.makeReport()
+        elif cmd == "showReport" and getattr(self, "last_report", None):
+            subprocess.Popen(["open", "-R", str(self.last_report)])
         elif cmd == "openLog":
             subprocess.Popen(["open", "-a", "Console", str(LOGFILE)])
         elif cmd == "close":
@@ -274,6 +306,57 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
             NSApp.terminate_(None)
         self.last_json = None
         self.push()
+
+    # ---------- bug reports ----------
+
+    @objc.python_method
+    async def _diagnostics(self):
+        data, found = self.wd.diagnostics()
+        return self.wd.snapshot(), data, found
+
+    @objc.python_method
+    def makeReport(self):
+        try:
+            snap, data, found = self.submit(self._diagnostics()).result(timeout=3)
+            snap["update"] = self.updater.snapshot()
+            lines = []
+            for f in (LOGFILE.with_name(LOGFILE.name + ".1"), LOGFILE):
+                if f.exists():
+                    lines += f.read_text(errors="replace").splitlines()
+            model = subprocess.run(["sysctl", "-n", "hw.model"], capture_output=True, text=True).stdout.strip()
+            text = report.build(
+                version=__version__,
+                mac=f"macOS {platform.mac_ver()[0]}, {model or platform.machine()}",
+                snapshot=snap, robot_data=data, robots_found=found,
+                log_text="\n".join(lines[-400:]),
+                secrets=[self.settings.email, self.settings.ntfy_topic, os.environ.get("USER", "")],
+            )
+            REPORTS.mkdir(parents=True, exist_ok=True)
+            self.last_report = REPORTS / f"LitterWatch report {time.strftime('%Y-%m-%d %H%M%S')}.txt"
+            self.last_report.write_text(text)
+            pb = NSPasteboard.generalPasteboard()
+            pb.clearContents()
+            pb.setString_forType_(text, NSPasteboardTypeString)
+            log.info("bug report saved to %s", self.last_report)
+            self.toast("Bug report copied. Paste it into your message.")
+        except Exception as e:
+            log.exception("bug report failed")
+            self.toast(f"Couldn't make the report: {e}")
+
+    @objc.python_method
+    def toast(self, text):
+        self.web.evaluateJavaScript_completionHandler_(f"window.lwToast({json.dumps(text)})", None)
+
+    # ---------- updates ----------
+
+    @objc.python_method
+    def inBackground(self, fn, *args):
+        threading.Thread(target=fn, args=args, daemon=True).start()
+
+    @objc.python_method
+    def announceUpdate(self, version):
+        if self.settings.mac_notifications:
+            mac_notify("LitterWatch", f"Version {version} is available. Click the paw, then Update.")
 
     # ---------- Mac integration ----------
 
@@ -317,9 +400,15 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
     @objc.python_method
     def selftestResult(self, result, error):
         ok = error is None and result and json.loads(str(result)).get("signin")
-        backend = type(keyring.get_keyring()).__module__
-        print(f"SELFTEST page={result} error={error} phase={self.wd.phase} keyring={backend}", flush=True)
-        os._exit(0 if ok and self.wd.phase == "signin" and "macOS" in backend else 1)
+        # Keychain round trip through `security`, with a throwaway entry.
+        probe = f"selftest-{os.getpid()}@example.com"
+        try:
+            set_password(probe, "secret")
+            kc = get_password(probe) == "secret"
+        finally:
+            delete_password(probe)
+        print(f"SELFTEST page={result} error={error} phase={self.wd.phase} keychain={kc}", flush=True)
+        os._exit(0 if ok and self.wd.phase == "signin" and kc else 1)
 
 
 def edit_menu():
@@ -335,12 +424,35 @@ def edit_menu():
     return main
 
 
+def selftest_update():
+    """Used by the build: download and check the current latest release, without installing it."""
+    u = Updater(__version__, None, Path("/tmp/litterwatch-selftest/update"))
+    u.check()
+    print(f"UPDATE-SELFTEST check: state={u.state} latest={u.latest} message={u.message!r}", flush=True)
+    if u.state not in ("available", "uptodate"):
+        return 1
+    staged = u.install(lambda: None, require_newer=False, swap=False)
+    print(f"UPDATE-SELFTEST install: state={u.state} staged={staged} message={u.message!r}", flush=True)
+    return 0 if staged and staged.exists() else 1
+
+
+def log_crashes():
+    def hook(kind, value, tb):
+        log.critical("unhandled error", exc_info=(kind, value, tb))
+    sys.excepthook = hook
+    threading.excepthook = lambda a: log.critical("unhandled error in %s", a.thread, exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
+
+
 def main():
+    if "--selftest-update" in sys.argv:
+        logging.basicConfig(level=logging.INFO)
+        sys.exit(selftest_update())
     LOGFILE.parent.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(LOGFILE, maxBytes=1_000_000, backupCount=2)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     logging.basicConfig(level=logging.INFO, handlers=[handler, logging.StreamHandler()])
-    log.info("LitterWatch %s starting", __version__)
+    log_crashes()
+    log.info("LitterWatch %s starting on macOS %s (%s)", __version__, platform.mac_ver()[0], platform.machine())
 
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)

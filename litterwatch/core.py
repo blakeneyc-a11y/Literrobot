@@ -72,6 +72,7 @@ class Settings:
     notify_gave_up: bool = True
     notify_drawer_full: bool = True
     keep_awake: bool = False
+    auto_update_check: bool = True
 
     @classmethod
     def load(cls, path: Path) -> "Settings":
@@ -169,6 +170,12 @@ class Watchdog:
             "settings": asdict(self.settings),
             "fixable": FIXABLE,
         }
+
+    def diagnostics(self) -> tuple[dict | None, list[str]]:
+        """Raw robot data and the robots on the account, for bug reports. Call on the loop's thread."""
+        data = dict(getattr(self.robot, "_data", {}) or {}) if self.robot is not None else None
+        found = [f"{type(r).__name__} ({r.name})" for r in self.account.robots] if self.account else []
+        return data, found
 
     # ---------- notifications ----------
 

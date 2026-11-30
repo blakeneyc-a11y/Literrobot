@@ -161,6 +161,14 @@ select { width: auto; padding: 4px 8px; }
 .error { color: var(--bad); font-size: 12px; text-align: center; min-height: 16px; }
 
 .foot { color: var(--faint); font-size: 11px; text-align: center; margin-top: 14px; }
+.banner { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 10px; border-radius: 12px; background: var(--info-bg); border: 1px solid var(--line); }
+.banner .grow { flex: 1; min-width: 0; }
+.banner b { display: block; font-weight: 600; }
+.banner span { color: var(--sub); font-size: 11.5px; }
+.banner .bar { margin-top: 6px; }
+.banner .bar i { background: var(--info); }
+.btn.primary.inline { grid-column: auto; padding: 5px 12px; font-size: 12px; }
+.minor { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--sub); }
 .toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%) translateY(10px); background: var(--text); color: var(--bg); padding: 6px 12px; border-radius: 8px; font-size: 12px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; }
 .toast.on { opacity: .92; transform: translateX(-50%); }
 </style>
@@ -242,8 +250,46 @@ function dayName(t) {
   if (k(d) === k(y)) return "Yesterday";
   return d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" });
 }
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 1800); }
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 2600); }
+window.lwToast = toast;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/* ---------- updates ---------- */
+function updateBanner() {
+  const u = S.update;
+  if (!u) return "";
+  const failedInstall = u.state === "error" && u.latest && u.latest !== u.current && u.message && !u.message.startsWith("Couldn't reach");
+  if (u.state === "available" || failedInstall) {
+    return `<div class="banner"><div class="grow"><b>Version ${esc(u.latest)} is available</b>
+      <span>${failedInstall ? esc(u.message) : `You have ${esc(u.current)}.`}</span></div>
+      <button class="btn primary inline" data-act-app="installUpdate">${failedInstall ? "Try again" : "Update"}</button></div>`;
+  }
+  if (u.state === "downloading") {
+    return `<div class="banner"><div class="grow"><b>Downloading version ${esc(u.latest)}</b>
+      <span>${Math.round(u.progress * 100)}%</span><div class="bar"><i style="width:${Math.round(u.progress * 100)}%"></i></div></div></div>`;
+  }
+  if (u.state === "installing") {
+    return `<div class="banner"><div class="grow"><b>Installing version ${esc(u.latest)}</b><span>${esc(u.message || "LitterWatch will reopen in a moment.")}</span></div></div>`;
+  }
+  return "";
+}
+function updateRow() {
+  const u = S.update || { state: "idle", current: (S.app || {}).version };
+  const hint = {
+    idle: "Not checked yet",
+    checking: "Checking…",
+    uptodate: `Up to date · checked ${ago(u.checkedAt)}`,
+    available: `Version ${esc(u.latest)} is available`,
+    downloading: `Downloading… ${Math.round((u.progress || 0) * 100)}%`,
+    installing: esc(u.message || "Installing…"),
+    error: esc(u.message || "Something went wrong"),
+  }[u.state] || "";
+  const btn = u.state === "available"
+    ? `<button class="btn primary inline" data-act-app="installUpdate">Update</button>`
+    : `<button class="btn small" data-act-app="checkUpdate" ${["checking", "downloading", "installing"].includes(u.state) ? "disabled" : ""}>Check now</button>`;
+  const notes = u.state === "available" && u.notes ? `<span class="hint">What's new: ${esc(u.notes.split("\n")[0])}</span>` : "";
+  return `<div class="row"><div class="grow">Version ${esc(u.current || "")}<span class="hint">${hint}</span>${notes}</div>${btn}</div>`;
+}
 
 /* ---------- status ---------- */
 function renderStatus() {
@@ -263,13 +309,16 @@ function renderStatus() {
   const drawer = r ? r.drawer : 0;
   const drawerColor = drawer >= 90 ? "var(--bad)" : drawer >= 70 ? "var(--warn)" : "var(--ok)";
 
+  const reportLink = ["error", "gaveup"].includes(S.phase)
+    ? `<a href="#" class="minor" data-act-app="bugReport">Copy a bug report</a>` : "";
   $("#v-status").innerHTML = `
+    ${updateBanner()}
     <div class="hero tone-${p.tone}">
       <div class="dot">${svg(p.icon, p.spin ? "spin" : "")}</div>
       <div class="grow" style="flex:1">
         <h1>${esc(p.title)}</h1>
         <p>${esc(S.message || (r ? r.text : ""))}</p>
-        ${pips}
+        ${pips}${reportLink}
       </div>
     </div>
 
@@ -393,6 +442,17 @@ function renderSettings() {
     <div class="card">
       <div class="row"><div class="grow">${esc(st.email || "Not signed in")}<span class="hint">Whisker account</span></div>
         <button class="btn small danger" data-act-app="signOut" data-confirm="Sign out?">Sign out</button></div>
+    </div>
+    <div class="label">Updates</div>
+    <div class="card">
+      ${updateRow()}
+      <div class="row"><div class="grow">Check automatically<span class="hint">Every 6 hours, and tells you when there's a new version</span></div>${sw("auto_update_check", st.auto_update_check)}</div>
+    </div>
+
+    <div class="label">Help</div>
+    <div class="card">
+      <div class="row"><div class="grow">Bug report<span class="hint">Copies what's needed to fix a problem: versions, status, the robot's data, recent activity and the log. Your email, password and ntfy topic are left out.</span></div>
+        <button class="btn small" data-act-app="bugReport">Copy</button></div>
     </div>
     <div class="actions" style="margin-top:14px">
       <button class="btn" data-act-app="openLog">Open log</button>
@@ -553,9 +613,12 @@ if (!window.webkit?.messageHandlers?.lw) {
     ],
     settings: { email: "you@example.com", auto_fix: true, fix_codes: ["OTF"], max_restarts: 8, max_restarts_per_day: 20, off_seconds: 10,
       cycle_timeout_min: 10, poll_seconds: 60, mac_notifications: true, ntfy_topic: "", notify_fixed: true, notify_gave_up: true,
-      notify_drawer_full: true, keep_awake: false },
+      notify_drawer_full: true, keep_awake: false, auto_update_check: true },
     fixable: { OTF: "Over-torque fault", DPF: "Dump position fault", HPF: "Home position fault", DHF: "Dump and home position fault" },
-    app: { version: "1.0.0", openAtLogin: true },
+    app: { version: "1.0.6", openAtLogin: true },
+    update: { available: { state: "available", current: "1.0.6", latest: "1.0.7", notes: "Say why no Litter-Robot 3 was found", progress: 0 },
+              downloading: { state: "downloading", current: "1.0.6", latest: "1.0.7", progress: 0.42 },
+              none: { state: "uptodate", current: "1.0.6", latest: "1.0.6", checkedAt: now - 600 } }[new URLSearchParams(location.search).get("update") || "none"],
   });
 }
 </script>

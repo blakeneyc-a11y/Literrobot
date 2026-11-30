@@ -9,7 +9,7 @@ from litterwatch import __version__  # noqa: E402
 a = Analysis(
     ["main.py"],
     datas=[("litterwatch/ui", "ui")],
-    hiddenimports=collect_submodules("keyring.backends") + collect_submodules("pylitterbot"),
+    hiddenimports=collect_submodules("pylitterbot"),
     excludes=["tkinter", "pylitterbot.mcp", "aiortc", "aioice", "av"],
 )
 pyz = PYZ(a.pure)

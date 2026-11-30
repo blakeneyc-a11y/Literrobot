@@ -103,6 +103,43 @@ async def main():
     s = Settings()
     s.update({"max_restarts": 500, "poll_seconds": 1, "fix_codes": ["OTF", "PD"], "ntfy_topic": " abc "})
     assert s.max_restarts == 30 and s.poll_seconds == 15 and s.fix_codes == ["OTF"] and s.ntfy_topic == "abc"
+    # Sign-in works but no Litter-Robot 3: the message says why.
+    import logging
+    import litterwatch.core as core
+
+    class LitterRobot4:
+        name = "Upstairs"
+
+    def fake_account(robots, error=None):
+        class A:
+            def __init__(self):
+                self.robots = []
+            async def connect(self, **kw):
+                if error:
+                    logging.getLogger("pylitterbot.account").error(error)
+                self.robots = robots
+            def get_robots(self, cls):
+                return [r for r in self.robots if isinstance(r, cls)]
+            async def disconnect(self):
+                pass
+        return A
+
+    real = core.Account
+    try:
+        cases = [
+            (fake_account([LitterRobot4()]), "Found a Litter-Robot 4 (Upstairs)"),
+            (fake_account([], "Failed to fetch LitterRobot3: 403, message='Forbidden'"), "wouldn't list your robots: Failed to fetch"),
+            (fake_account([]), "lists no robots on this account"),
+        ]
+        for acct, want in cases:
+            core.Account = acct
+            wd = Watchdog(Settings(email="x@example.com"), lambda e: "pw", sleep=nosleep)
+            assert await wd.connect() is False
+            assert wd.phase == "error" and want in wd.message, wd.message
+            assert wd.history and want in wd.history[0]["text"]
+    finally:
+        core.Account = real
+
     print("core tests passed")
 
 

@@ -37,6 +37,25 @@ DONE = {S.READY, S.CLEAN_CYCLE_COMPLETE, S.DRAWER_FULL_1, S.DRAWER_FULL_2, S.DRA
 DRAWER_FULL = {S.DRAWER_FULL, S.STARTUP_DRAWER_FULL}
 
 
+class _Collect(logging.Handler):
+    """Keeps pylitterbot's error messages (and skipped robots) from one sign-in."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        text = record.getMessage()
+        if record.levelno >= logging.ERROR or "skipping robot" in text:
+            self.lines.append(text)
+
+
+def _model(robot) -> str:
+    name = type(robot).__name__
+    return {"LitterRobot4": "a Litter-Robot 4", "LitterRobot5": "a Litter-Robot 5",
+            "FeederRobot": "a Feeder-Robot"}.get(name, name)
+
+
 @dataclass
 class Settings:
     email: str = ""
@@ -199,10 +218,28 @@ class Watchdog:
         self.phase, self.message = "connecting", "Signing in to Whisker"
         await self.disconnect()
         self.account = Account()
-        await self.account.connect(username=email, password=password, load_robots=True)
+        # pylitterbot logs (rather than raises) failures to list robots; catch them to explain.
+        problems = _Collect()
+        pl_log = logging.getLogger("pylitterbot")
+        pl_log.addHandler(problems)
+        try:
+            await self.account.connect(username=email, password=password, load_robots=True)
+        finally:
+            pl_log.removeHandler(problems)
         robots = self.account.get_robots(LitterRobot3)
         if not robots:
-            self.phase, self.message = "error", "No Litter-Robot 3 on this Whisker account."
+            others = [f"{_model(r)} ({r.name})" for r in self.account.robots]
+            if others:
+                msg = f"Found {', '.join(others)}, but LitterWatch only works with a Litter-Robot 3."
+            elif problems.lines:
+                msg = f"Signed in, but Whisker wouldn't list your robots: {problems.lines[-1][:180]}"
+            else:
+                msg = ("Signed in, but Whisker lists no robots on this account. "
+                       "Is the robot on someone else's Whisker account?")
+            self.phase, self.message = "error", msg
+            if msg != getattr(self, "_last_connect_msg", None):
+                self.event("error", msg + "".join(f"\n{line}" for line in problems.lines))
+                self._last_connect_msg = msg
             return False
         self.robot = robots[0]
         self.event("info", f"Connected to {self.robot.name}.")

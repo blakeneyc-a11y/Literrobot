@@ -118,6 +118,7 @@ class Watchdog:
         get_password: Callable[[str], str | None],
         mac_notify: Callable[[str, str], None] | None = None,
         sleep: Callable[[float], "asyncio.Future"] | None = None,
+        state_path: Path | None = None,
     ) -> None:
         self.settings = settings
         self.get_password = get_password
@@ -132,6 +133,10 @@ class Watchdog:
         self.last_fix: dict | None = None
         self.day = time.strftime("%Y-%m-%d")
         self.restarts_today = 0
+        self.state_path = state_path
+        self._load_counter()
+        self.gave_up_reason = "limit"     # limit (per stuck cycle) | daily
+        self._last_dfi: bool | None = None
         self.gave_up = False
         self.history: deque[dict] = deque(maxlen=300)
         self.busy: str | None = None   # an action in progress, for the UI
@@ -157,6 +162,8 @@ class Watchdog:
                 "online": r.is_online,
                 "on": r.status != S.OFF,
                 "drawer": round(r.waste_drawer_level),
+                "drawerFull": r.is_drawer_full_indicator_triggered,
+                "cyclesAfterFull": r.cycles_after_drawer_full,
                 "cycles": r.cycle_count,
                 "capacity": r.cycle_capacity,
                 "waitTime": r.clean_cycle_wait_time_minutes,
@@ -315,6 +322,14 @@ class Watchdog:
             today = time.strftime("%Y-%m-%d")
             if today != self.day:
                 self.day, self.restarts_today = today, 0
+                self._save_counter()
+                if self.gave_up and self.gave_up_reason == "daily":
+                    self.gave_up = False
+                    self.event("info", "New day: automatic restarts are back on.")
+            dfi = self.robot.is_drawer_full_indicator_triggered
+            if dfi and self._last_dfi is False and self.settings.notify_drawer_full:
+                self.notify("Litter-Robot", "The drawer sensor says the waste drawer is full.")
+            self._last_dfi = dfi
             st = self.robot.status
             if st != self._last_status:
                 if self._last_status is not None:
@@ -343,9 +358,7 @@ class Watchdog:
             self.phase, self.message = "off", "The robot is turned off."
         elif self._stuck(st) or st.value in FIXABLE:
             if self.gave_up:
-                self.phase = "gaveup"
-                self.message = (f"Still stuck after {self.last_fix['restarts'] if self.last_fix else 0} restarts. "
-                                "Check the globe and base, then try again.")
+                self.phase, self.message = "gaveup", self._gave_up_text()
             else:
                 self.phase = "stuck"
                 self.message = f"{st.text}." + ("" if self.settings.auto_fix else " Automatic fixing is off.")
@@ -353,9 +366,41 @@ class Watchdog:
             self.phase, self.message = "cleaning", "Clean cycle in progress."
         elif st in DONE:
             self.phase = "ok"
-            self.message = "The drawer is full." if st == S.DRAWER_FULL else "Ready."
+            if st == S.DRAWER_FULL or r.is_drawer_full_indicator_triggered:
+                self.message = "Ready, but the drawer sensor says the drawer is full."
+            else:
+                self.message = "Ready."
         else:
             self.phase, self.message = "ok", f"{st.text}."
+
+    def _gave_up_text(self) -> str:
+        n = self.last_fix["restarts"] if self.last_fix else 0
+        tries = f"{n} restart{'s' if n != 1 else ''}"
+        if self.gave_up_reason == "daily":
+            return (f"Stopped{' after ' + tries if n else ''}: {self.settings.max_restarts_per_day} automatic restarts "
+                    "a day is the limit. It carries on at midnight, or press Try again.")
+        return f"Still stuck after {tries}. Check the globe and the drawer, then press Try again."
+
+    # ---------- daily restart count (kept on disk so quitting doesn't reset it) ----------
+
+    def _load_counter(self) -> None:
+        if not self.state_path:
+            return
+        try:
+            data = json.loads(self.state_path.read_text())
+            if data.get("day") == self.day:
+                self.restarts_today = int(data.get("restarts_today", 0))
+        except (OSError, ValueError):
+            pass
+
+    def _save_counter(self) -> None:
+        if not self.state_path:
+            return
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            self.state_path.write_text(json.dumps({"day": self.day, "restarts_today": self.restarts_today}))
+        except OSError as e:
+            log.warning("couldn't save the restart count: %s", e)
 
     # ---------- fixing ----------
 
@@ -384,12 +429,17 @@ class Watchdog:
         st = self.robot.status
         self.event("fault", f"{st.text}. " + ("Restarting (you asked)." if manual else "Restarting automatically."))
         restarts = 0
+        daily_limit_hit = False
         while (self._stuck(st) or (manual and restarts == 0)) and restarts < self.settings.max_restarts:
-            if self.restarts_today >= self.settings.max_restarts_per_day:
-                self.event("info", f"Daily limit of {self.settings.max_restarts_per_day} restarts reached.")
+            # The daily limit reins in automatic restarts; a restart you ask for always goes ahead.
+            if not manual and self.restarts_today >= self.settings.max_restarts_per_day:
+                self.event("info", f"Daily limit of {self.settings.max_restarts_per_day} automatic restarts reached. "
+                                   "Automatic restarts carry on at midnight.")
+                daily_limit_hit = True
                 break
             restarts += 1
             self.restarts_today += 1
+            self._save_counter()
             self.fix_attempt = restarts
             self.phase = "fixing"
             self.message = f"Restarting: attempt {restarts} of {self.settings.max_restarts}."
@@ -404,9 +454,9 @@ class Watchdog:
                 self.notify("Litter-Robot fixed", f"Clean cycle finished after {restarts} restart{'s' if restarts != 1 else ''}.")
         elif self._stuck(st):
             self.gave_up = True
+            self.gave_up_reason = "daily" if daily_limit_hit else "limit"
             if self.settings.notify_gave_up:
-                self.notify("Litter-Robot needs you",
-                            f"Still stuck after {restarts} restart{'s' if restarts != 1 else ''}. Gave up.")
+                self.notify("Litter-Robot needs you", self._gave_up_text())
         else:
             self.event("info", f"After {restarts} restart(s) it reports: {st.text}.")
         self._set_phase()

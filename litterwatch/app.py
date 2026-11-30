@@ -149,7 +149,7 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
 
     def setUp(self):
         self.settings = Settings.load(SETTINGS)
-        self.wd = Watchdog(self.settings, get_password, mac_notify=mac_notify)
+        self.wd = Watchdog(self.settings, get_password, mac_notify=mac_notify, state_path=SUPPORT / "state.json")
         self.loop = asyncio.new_event_loop()
         self.caffeinate = None
         self.last_json = None

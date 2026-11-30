@@ -339,7 +339,8 @@ function renderStatus() {
   const needsFix = S.phase === "stuck" || S.phase === "gaveup";
   const dis = !r || !!busy || fixing ? "disabled" : "";
   const on = r ? r.on : true;
-  const drawer = r ? r.drawer : 0;
+  const sensorFull = !!(r && r.drawerFull);
+  const drawer = sensorFull ? 100 : r ? r.drawer : 0;
   const drawerColor = drawer >= 90 ? "var(--bad)" : drawer >= 70 ? "var(--warn)" : "var(--ok)";
 
   const reportLink = ["error", "gaveup"].includes(S.phase)
@@ -362,7 +363,7 @@ function renderStatus() {
     </div>
 
     <div class="stats" style="margin-top:10px">
-      <div class="card stat"><small>Drawer</small><b>${r ? drawer : "–"}<em>%</em></b><div class="bar"><i style="width:${drawer}%;background:${drawerColor}"></i></div></div>
+      <div class="card stat"><small>Drawer</small><b>${sensorFull ? "Full" : r ? drawer : "–"}<em>${sensorFull ? "" : "%"}</em></b><div class="bar"><i style="width:${drawer}%;background:${drawerColor}"></i></div></div>
       <div class="card stat"><small>Cycles</small><b>${r ? r.cycles : "–"}<em>/${r ? r.capacity : ""}</em></b></div>
       <div class="card stat"><small>Restarts today</small><b>${S.restartsToday}<em>/${st.max_restarts_per_day}</em></b></div>
     </div>
@@ -371,7 +372,7 @@ function renderStatus() {
     <div class="card">
       <div class="row">
         <div class="grow">Restart when it gets stuck
-          <span class="hint">${st.fix_codes.length ? `${esc(st.fix_codes.map((c) => S.fixable[c]).join(", "))}. Up to ${plural(st.max_restarts, "restart")} each time.` : "No faults chosen in Settings."}</span></div>
+          <span class="hint">${st.fix_codes.length ? `${esc(st.fix_codes.map((c) => S.fixable[c]).join(", "))}. Up to ${plural(st.max_restarts, "restart")} each time, ${st.max_restarts_per_day} a day.` : "No faults chosen in Settings."}</span></div>
         <label class="switch"><input type="checkbox" data-setting="auto_fix" ${st.auto_fix ? "checked" : ""}><span></span></label>
       </div>
       <div class="row"><div class="grow">Last fix</div><span style="color:var(--sub)">${esc(lastFix)}</span></div>
@@ -385,7 +386,9 @@ function renderStatus() {
         <label class="switch"><input type="checkbox" data-robot="nightLight" ${r && r.nightLight ? "checked" : ""} ${dis}><span></span></label></div>
       <div class="row"><div class="grow">Panel lock<span class="hint">Stops the buttons on the robot working</span></div>
         <label class="switch"><input type="checkbox" data-robot="panelLock" ${r && r.panelLock ? "checked" : ""} ${dis}><span></span></label></div>
-      <div class="row"><div class="grow">Drawer gauge<span class="hint">Reset after emptying the drawer</span></div>
+      <div class="row"><div class="grow">Drawer gauge<span class="hint">${sensorFull
+          ? `The robot's drawer sensor says full${r.cyclesAfterFull ? ` (for ${r.cyclesAfterFull} cycles)` : ""}. Empty the drawer, wipe the two sensors inside the drawer opening, then reset. A full drawer can stop the globe turning.`
+          : "Reset after emptying the drawer"}</span></div>
         <button class="btn small" data-act="resetDrawer" data-confirm="Confirm" ${dis}>Reset</button></div>
     </div>`;
 }
@@ -442,7 +445,7 @@ function renderSettings() {
     </div>
     <div class="card">
       <div class="row"><div class="grow">Restarts per stuck cycle<span class="hint">Then it stops and tells you</span></div>${stepper("max_restarts", st.max_restarts, "")}</div>
-      <div class="row"><div class="grow">Restarts per day<span class="hint">A limit to spare the motor</span></div>${stepper("max_restarts_per_day", st.max_restarts_per_day, "")}</div>
+      <div class="row"><div class="grow">Automatic restarts per day<span class="hint">Spares the motor. Resets at midnight; Try again ignores it.</span></div>${stepper("max_restarts_per_day", st.max_restarts_per_day, "")}</div>
       <div class="row"><div class="grow">Time switched off</div>${stepper("off_seconds", st.off_seconds, "s", 5)}</div>
       <div class="row"><div class="grow">Wait for a cycle to finish</div>${stepper("cycle_timeout_min", st.cycle_timeout_min, "min")}</div>
       <div class="row"><div class="grow">Check the robot every</div>
@@ -535,7 +538,8 @@ function renderWidget() {
   const r = S.robot, st = S.settings, size = st.widget_size || "medium";
   const p = S.phase === "signin" ? { tone: "idle", icon: "dots", title: "Not signed in" } : (PHASE[S.phase] || PHASE.starting);
   const msg = S.phase === "signin" ? "Click to sign in." : (S.message || (r ? r.text : ""));
-  const drawer = r ? r.drawer : 0;
+  const sensorFull = !!(r && r.drawerFull);
+  const drawer = sensorFull ? 100 : r ? r.drawer : 0;
   const drawerColor = drawer >= 90 ? "var(--bad)" : drawer >= 70 ? "var(--warn)" : "var(--ok)";
   const when = S.lastCheck ? ago(S.lastCheck) : "";
   const pips = S.phase === "fixing" ? '<div class="pips">' + Array.from({ length: st.max_restarts }, (_, i) =>
@@ -546,7 +550,7 @@ function renderWidget() {
     el.innerHTML = `
       <div class="w-top"><div class="dot">${svg(p.icon, p.spin ? "spin" : "")}</div>
         <div class="w-title"><b>${esc(p.title)}</b><span>${esc(msg)}</span>${pips}</div></div>
-      <div class="w-foot">${r ? `<small><span>Drawer ${drawer}%</span><span>${esc(when)}</span></small>
+      <div class="w-foot">${r ? `<small><span>Drawer ${sensorFull ? "full" : drawer + "%"}</span><span>${esc(when)}</span></small>
         <div class="bar"><i style="width:${drawer}%;background:${drawerColor}"></i></div>` : ""}</div>`;
     return;
   }
@@ -557,7 +561,7 @@ function renderWidget() {
       <div class="w-title"><b>${esc(p.title)}</b><span>${esc(when ? msg.replace(/\.$/, "") : msg)}${when ? " · " + esc(when) : ""}</span>${pips}</div>
       <div class="w-name">${esc(r ? r.name : "LitterWatch")}</div></div>
     <div class="w-stats">
-      <div><small>Drawer</small><b>${r ? drawer : "–"}<em>%</em></b><div class="bar"><i style="width:${drawer}%;background:${drawerColor}"></i></div></div>
+      <div><small>Drawer</small><b>${sensorFull ? "Full" : r ? drawer : "–"}<em>${sensorFull ? "" : "%"}</em></b><div class="bar"><i style="width:${drawer}%;background:${drawerColor}"></i></div></div>
       <div><small>Cycles</small><b>${r ? r.cycles : "–"}<em>${r ? "/" + r.capacity : ""}</em></b></div>
       <div><small>Restarts today</small><b>${S.restartsToday}</b></div>
     </div>
@@ -701,7 +705,7 @@ if (!window.webkit?.messageHandlers?.lw) {
   window.lwUpdate({
     phase, message: texts[phase], fixAttempt: 3, lastCheck: now - 25, restartsToday: 5, busy: null,
     lastFix: { t: now - 3 * 3600, restarts: 2, ok: true },
-    robot: { name: "Litter-Robot", code: "RDY", text: "Ready", online: phase !== "offline", on: phase !== "off", drawer: 64, cycles: 19, capacity: 30, waitTime: 7, nightLight: true, panelLock: false },
+    robot: { name: "Litter-Robot", code: "RDY", text: "Ready", online: phase !== "offline", on: phase !== "off", drawer: 64, drawerFull: new URLSearchParams(location.search).get("drawer") === "full", cyclesAfterFull: 75, cycles: 19, capacity: 30, waitTime: 7, nightLight: true, panelLock: false },
     history: [
       { t: now - 300, kind: "restart", text: "Restart 3: Clean Cycle Complete." },
       { t: now - 700, kind: "restart", text: "Restart 2: Over Torque Fault." },

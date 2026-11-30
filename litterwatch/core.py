@@ -239,7 +239,12 @@ class Watchdog:
             if others:
                 msg = f"Found {', '.join(others)}, but LitterWatch only works with a Litter-Robot 3."
             elif problems.lines:
-                msg = f"Signed in, but Whisker wouldn't list your robots: {problems.lines[-1][:180]}"
+                detail = next((x for x in problems.lines if "LitterRobot3" in x), problems.lines[-1])
+                if "CERTIFICATE_VERIFY_FAILED" in detail:
+                    msg = ("Signed in, but the secure connection to Whisker failed its certificate check. "
+                           "Please send a bug report.")
+                else:
+                    msg = f"Signed in, but Whisker wouldn't list your robots: {detail[:180]}"
             else:
                 msg = ("Signed in, but Whisker lists no robots on this account. "
                        "Is the robot on someone else's Whisker account?")

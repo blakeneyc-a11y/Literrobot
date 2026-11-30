@@ -43,6 +43,13 @@ jobs:
       - name: Build
         run: pyinstaller --noconfirm LitterWatch.spec
 
+      - name: Hide the build Mac's own certificates (a normal Mac doesn't have them where the app looks)
+        run: |
+          python -c "import ssl; print(ssl.get_default_verify_paths())"
+          CAFILE=$(python -c "import ssl; print(ssl.get_default_verify_paths().openssl_cafile)")
+          CADIR=$(dirname "$CAFILE")
+          if [ -e "$CADIR" ]; then sudo mv "$CADIR" "$CADIR.hidden"; echo "moved $CADIR"; fi
+
       - name: Self-test the packaged app
         run: |
           set -o pipefail

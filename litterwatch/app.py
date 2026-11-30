@@ -407,8 +407,43 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
             kc = get_password(probe) == "secret"
         finally:
             delete_password(probe)
-        print(f"SELFTEST page={result} error={error} phase={self.wd.phase} keychain={kc}", flush=True)
-        os._exit(0 if ok and self.wd.phase == "signin" and kc else 1)
+        tls = self.selftestTLS()
+        print(f"SELFTEST page={result} error={error} phase={self.wd.phase} keychain={kc} tls={tls}", flush=True)
+        os._exit(0 if ok and self.wd.phase == "signin" and kc and tls else 1)
+
+    @objc.python_method
+    def selftestTLS(self):
+        """HTTPS to Whisker and GitHub with the app's own certificates, through urllib and aiohttp."""
+        import urllib.error
+        import urllib.request
+
+        import aiohttp
+
+        cafile = os.environ.get("SSL_CERT_FILE", "")
+        inside = cafile.startswith(str(RESOURCES)) and os.path.exists(cafile)
+        print(f"SELFTEST certificates: {cafile} (inside the app: {inside})", flush=True)
+        ok = inside
+        for url in ("https://v2.api.whisker.iothings.site/", "https://api.github.com/"):
+            try:
+                urllib.request.urlopen(url, timeout=20)
+            except urllib.error.HTTPError:
+                pass  # any HTTP answer means the secure connection worked
+            except Exception as e:
+                print(f"SELFTEST urllib {url}: {e}", flush=True)
+                ok = False
+
+        async def aio(url):
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url) as resp:
+                    return resp.status
+
+        try:
+            status = self.submit(aio("https://v2.api.whisker.iothings.site/")).result(timeout=25)
+            print(f"SELFTEST aiohttp Whisker: HTTP {status}", flush=True)
+        except Exception as e:
+            print(f"SELFTEST aiohttp Whisker: {e}", flush=True)
+            ok = False
+        return ok
 
 
 def edit_menu():

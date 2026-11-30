@@ -1,3 +1,4 @@
 pylitterbot==2025.9.0
 pyobjc-framework-Cocoa==10.3.1
 pyobjc-framework-WebKit==10.3.1
+certifi>=2024.8.30

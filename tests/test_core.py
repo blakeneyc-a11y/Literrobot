@@ -130,6 +130,9 @@ async def main():
             (fake_account([LitterRobot4()]), "Found a Litter-Robot 4 (Upstairs)"),
             (fake_account([], "Failed to fetch LitterRobot3: 403, message='Forbidden'"), "wouldn't list your robots: Failed to fetch"),
             (fake_account([]), "lists no robots on this account"),
+            (fake_account([], "Failed to fetch LitterRobot3: Cannot connect to host x ssl:True "
+                              "[SSLCertVerificationError: (1, '[SSL: CERTIFICATE_VERIFY_FAILED] ...')]"),
+             "failed its certificate check"),
         ]
         for acct, want in cases:
             core.Account = acct

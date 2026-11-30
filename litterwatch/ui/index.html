@@ -169,6 +169,36 @@ select { width: auto; padding: 4px 8px; }
 .banner .bar i { background: var(--info); }
 .btn.primary.inline { grid-column: auto; padding: 5px 12px; font-size: 12px; }
 .minor { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--sub); }
+/* desktop widget (the same page, opened in the desktop panel) */
+#widget { display: none; }
+html.widget, html.widget body { background: transparent; }
+html.widget .app, html.widget .toast { display: none; }
+html.widget #widget { display: flex; flex-direction: column; gap: 10px; width: 100vw; height: 100vh; padding: 14px 15px; border-radius: 22px; overflow: hidden; }
+html.widget.demo body { background: linear-gradient(135deg, #5b7fa6, #9fb4c8 45%, #c9a98a); }
+html.widget.demo #widget { background: color-mix(in srgb, var(--card) 72%, transparent); box-shadow: 0 8px 30px rgba(0,0,0,.25); width: auto; height: auto; position: absolute; inset: 20px; }
+.w-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.w-top .dot { width: 34px; height: 34px; border-radius: 50%; background: var(--tone); display: grid; place-items: center; flex: none; }
+.w-top .dot svg { width: 19px; height: 19px; stroke: #fff; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.w-title { flex: 1; min-width: 0; }
+.w-title b { display: block; font-size: 15px; font-weight: 650; line-height: 1.2; }
+.w-title span { display: block; color: var(--sub); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-name { color: var(--sub); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; align-self: flex-start; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.w-stats { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 10px; }
+.w-stats small { display: block; color: var(--sub); font-size: 10.5px; }
+.w-stats b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.w-stats b em { font-style: normal; font-size: 11px; color: var(--sub); font-weight: 500; }
+.w-stats .bar { margin-top: 4px; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.w-actions { display: flex; gap: 6px; margin-top: auto; }
+.w-actions .btn { flex: 1; padding: 5px 8px; font-size: 12px; background: color-mix(in srgb, var(--card) 70%, transparent); box-shadow: none; }
+.w-actions .btn.primary { background: var(--accent); }
+#widget .pips { margin-top: 6px; }
+#widget.small { gap: 6px; }
+#widget.small .w-top { flex-direction: column; align-items: flex-start; gap: 8px; }
+#widget.small .w-title b { font-size: 16px; }
+#widget.small .w-title span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#widget.small .w-foot { margin-top: auto; }
+#widget.small .w-foot small { color: var(--sub); font-size: 10.5px; display: flex; justify-content: space-between; }
+#widget.small .w-foot .bar { margin-top: 4px; background: color-mix(in srgb, var(--text) 12%, transparent); }
 .toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%) translateY(10px); background: var(--text); color: var(--bg); padding: 6px 12px; border-radius: 8px; font-size: 12px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; }
 .toast.on { opacity: .92; transform: translateX(-50%); }
 </style>
@@ -193,6 +223,7 @@ select { width: auto; padding: 4px 8px; }
   </main>
 </div>
 <div class="toast" id="toast"></div>
+<div id="widget"></div>
 
 <script>
 "use strict";
@@ -201,6 +232,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const send = (msg) => { try { window.webkit.messageHandlers.lw.postMessage(JSON.stringify(msg)); } catch (e) { demoHandle(msg); } };
 
 let S = null;          // latest state from the app
+const WIDGET = !!window.LW_WIDGET || new URLSearchParams(location.search).has("widget");
+if (WIDGET) document.documentElement.classList.add("widget");
 let tab = "status";
 let actFilter = "all";
 let editing = false;   // don't redraw settings while a field has focus
@@ -432,6 +465,14 @@ function renderSettings() {
       <div class="row"><div class="grow">When the drawer is full</div>${sw("notify_drawer_full", st.notify_drawer_full)}</div>
     </div>
 
+    <div class="label">Desktop widget</div>
+    <div class="card">
+      <div class="row"><div class="grow">Show on the desktop<span class="hint">Sits behind your windows. Drag it to move it; click it to open LitterWatch.</span></div>${sw("widget_enabled", st.widget_enabled)}</div>
+      <div class="row"><div class="grow">Size</div>
+        <div class="seg">${[["small", "Small"], ["medium", "Medium"]].map(([v, l]) => `<button data-set-key="widget_size" data-set-val="${v}" class="${st.widget_size === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+      <div class="row"><div class="grow">Position</div><button class="btn small" data-act-app="widgetReset">Move to top right</button></div>
+    </div>
+
     <div class="label">This Mac</div>
     <div class="card">
       <div class="row"><div class="grow">Open at login</div><label class="switch"><input type="checkbox" data-app="openAtLogin" ${a.openAtLogin ? "checked" : ""}><span></span></label></div>
@@ -489,8 +530,66 @@ function renderSignin() {
 }
 
 /* ---------- drawing ---------- */
+/* ---------- desktop widget ---------- */
+function renderWidget() {
+  const r = S.robot, st = S.settings, size = st.widget_size || "medium";
+  const p = S.phase === "signin" ? { tone: "idle", icon: "dots", title: "Not signed in" } : (PHASE[S.phase] || PHASE.starting);
+  const msg = S.phase === "signin" ? "Click to sign in." : (S.message || (r ? r.text : ""));
+  const drawer = r ? r.drawer : 0;
+  const drawerColor = drawer >= 90 ? "var(--bad)" : drawer >= 70 ? "var(--warn)" : "var(--ok)";
+  const when = S.lastCheck ? ago(S.lastCheck) : "";
+  const pips = S.phase === "fixing" ? '<div class="pips">' + Array.from({ length: st.max_restarts }, (_, i) =>
+    `<i class="${i + 1 < S.fixAttempt ? "done" : i + 1 === S.fixAttempt ? "now" : ""}"></i>`).join("") + "</div>" : "";
+  const el = $("#widget");
+  el.className = `${size} tone-${p.tone}`;
+  if (size === "small") {
+    el.innerHTML = `
+      <div class="w-top"><div class="dot">${svg(p.icon, p.spin ? "spin" : "")}</div>
+        <div class="w-title"><b>${esc(p.title)}</b><span>${esc(msg)}</span>${pips}</div></div>
+      <div class="w-foot">${r ? `<small><span>Drawer ${drawer}%</span><span>${esc(when)}</span></small>
+        <div class="bar"><i style="width:${drawer}%;background:${drawerColor}"></i></div>` : ""}</div>`;
+    return;
+  }
+  const needsFix = S.phase === "stuck" || S.phase === "gaveup";
+  const dis = !r || S.busy || S.phase === "fixing" ? "disabled" : "";
+  el.innerHTML = `
+    <div class="w-top"><div class="dot">${svg(p.icon, p.spin ? "spin" : "")}</div>
+      <div class="w-title"><b>${esc(p.title)}</b><span>${esc(when ? msg.replace(/\.$/, "") : msg)}${when ? " · " + esc(when) : ""}</span>${pips}</div>
+      <div class="w-name">${esc(r ? r.name : "LitterWatch")}</div></div>
+    <div class="w-stats">
+      <div><small>Drawer</small><b>${r ? drawer : "–"}<em>%</em></b><div class="bar"><i style="width:${drawer}%;background:${drawerColor}"></i></div></div>
+      <div><small>Cycles</small><b>${r ? r.cycles : "–"}<em>${r ? "/" + r.capacity : ""}</em></b></div>
+      <div><small>Restarts today</small><b>${S.restartsToday}</b></div>
+    </div>
+    <div class="w-actions">
+      ${needsFix ? `<button class="btn primary" data-act="fix" ${dis}>${S.phase === "gaveup" ? "Try again" : "Restart until done"}</button>` : ""}
+      <button class="btn" data-act="clean" ${dis || (r && !r.on ? "disabled" : "")}>Clean now</button>
+      <button class="btn" data-act-app="open">Open</button>
+    </div>`;
+}
+
+// Drag the widget by any part that isn't a button; a click without dragging opens LitterWatch.
+let drag = null;
+document.addEventListener("mousedown", (e) => {
+  if (!WIDGET || e.button !== 0 || e.target.closest("button")) return;
+  drag = { x: e.screenX, y: e.screenY, moved: false };
+});
+document.addEventListener("mousemove", (e) => {
+  if (!drag) return;
+  const dx = e.screenX - drag.x, dy = e.screenY - drag.y;
+  if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+  drag.moved = true; drag.x = e.screenX; drag.y = e.screenY;
+  send({ cmd: "widgetMove", dx, dy });
+});
+document.addEventListener("mouseup", () => {
+  if (!drag) return;
+  send({ cmd: drag.moved ? "widgetMoved" : "open" });
+  drag = null;
+});
+
 function render() {
   if (!S) return;
+  if (WIDGET) { renderWidget(); return; }
   const signin = S.phase === "signin";
   $("#tabs").style.display = signin ? "none" : "";
   $("#refreshBtn").style.visibility = signin ? "hidden" : "";
@@ -531,6 +630,7 @@ document.addEventListener("click", (e) => {
     render(); return;
   }
   if (t.dataset.filter) { actFilter = t.dataset.filter; renderActivity(); return; }
+  if (t.dataset.setKey) { setSetting(t.dataset.setKey, t.dataset.setVal); renderSettings(); return; }
   if (t.dataset.act) {
     const v = t.dataset.val;
     send({ cmd: "action", name: t.dataset.act, value: v === undefined ? null : Number(v) });
@@ -590,6 +690,7 @@ function demoHandle(msg) {
 send({ cmd: "ready" });
 if (!window.webkit?.messageHandlers?.lw) {
   window.__demo = true;
+  document.documentElement.classList.add("demo");
   const phase = new URLSearchParams(location.search).get("phase") || "ok";
   const now = Date.now() / 1000;
   const texts = { ok: "Ready.", cleaning: "Clean cycle in progress.", stuck: "Over Torque Fault.", fixing: "Restarting: attempt 3 of 8.",
@@ -613,7 +714,8 @@ if (!window.webkit?.messageHandlers?.lw) {
     ],
     settings: { email: "you@example.com", auto_fix: true, fix_codes: ["OTF"], max_restarts: 8, max_restarts_per_day: 20, off_seconds: 10,
       cycle_timeout_min: 10, poll_seconds: 60, mac_notifications: true, ntfy_topic: "", notify_fixed: true, notify_gave_up: true,
-      notify_drawer_full: true, keep_awake: false, auto_update_check: true },
+      notify_drawer_full: true, keep_awake: false, auto_update_check: true, widget_enabled: true,
+      widget_size: new URLSearchParams(location.search).get("size") || "medium", widget_x: -1, widget_y: -1 },
     fixable: { OTF: "Over-torque fault", DPF: "Dump position fault", HPF: "Home position fault", DHF: "Dump and home position fault" },
     app: { version: "1.0.6", openAtLogin: true },
     update: { available: { state: "available", current: "1.0.6", latest: "1.0.7", notes: "Say why no Litter-Robot 3 was found", progress: 0 },

@@ -40,9 +40,32 @@ from AppKit import (
     NSVariableStatusItemLength,
     NSViewController,
 )
+from AppKit import (
+    NSBackingStoreBuffered,
+    NSColor,
+    NSScreen,
+    NSViewHeightSizable,
+    NSViewWidthSizable,
+    NSVisualEffectBlendingModeBehindWindow,
+    NSVisualEffectMaterialPopover,
+    NSVisualEffectStateActive,
+    NSVisualEffectView,
+    NSWindow,
+    NSWindowCollectionBehaviorCanJoinAllSpaces,
+    NSWindowCollectionBehaviorIgnoresCycle,
+    NSWindowCollectionBehaviorStationary,
+    NSWindowStyleMaskBorderless,
+)
 from Foundation import NSURL, NSMakeRect, NSObject, NSTimer
+from Quartz import CGWindowLevelForKey, kCGDesktopIconWindowLevelKey
 from PyObjCTools import AppHelper
-from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration
+from WebKit import (
+    WKUserContentController,
+    WKUserScript,
+    WKUserScriptInjectionTimeAtDocumentStart,
+    WKWebView,
+    WKWebViewConfiguration,
+)
 
 from litterwatch import __version__, report
 from litterwatch.core import Settings, Watchdog
@@ -62,6 +85,8 @@ UPDATE_EVERY = 6 * 3600
 REPORTS = HOME / "Library/Logs/LitterWatch reports"
 RESOURCES = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 POPOVER_SIZE = (360, 600)
+WIDGET_SIZES = {"small": (170, 170), "medium": (344, 170)}
+WIDGET_MARGIN = 20
 
 ICONS = {  # SF Symbols, drawn as template images so they follow the menu bar's colour
     "fixing": "arrow.triangle.2.circlepath",
@@ -112,6 +137,13 @@ def app_bundle() -> Path | None:
     return None
 
 
+class WidgetWindow(NSWindow):
+    """Borderless desktop panel. Borderless windows refuse key status by default; buttons need it."""
+
+    def canBecomeKeyWindow(self):
+        return True
+
+
 class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler")]):
     # ---------- setup ----------
 
@@ -140,18 +172,7 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
         self.menu.addItem_(NSMenuItem.separatorItem())
         self.menu.addItemWithTitle_action_keyEquivalent_("Quit LitterWatch", "terminate:", "q")
 
-        config = WKWebViewConfiguration.alloc().init()
-        ucc = WKUserContentController.alloc().init()
-        ucc.addScriptMessageHandler_name_(self, "lw")
-        config.setUserContentController_(ucc)
-        self.web = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, *POPOVER_SIZE), config)
-        try:
-            self.web.setValue_forKey_(False, "drawsBackground")  # no white flash in dark mode
-        except Exception:
-            pass
-        page = RESOURCES / "ui" / "index.html"
-        self.web.loadFileURL_allowingReadAccessToURL_(
-            NSURL.fileURLWithPath_(str(page)), NSURL.fileURLWithPath_(str(page.parent)))
+        self.web = self.makeWebView((0, 0, *POPOVER_SIZE), False)
 
         vc = NSViewController.alloc().init()
         vc.setView_(self.web)
@@ -161,6 +182,12 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
         self.popover.setAnimates_(True)
         self.popover.setContentViewController_(vc)
 
+        self.widget = None
+        self.widget_web = None
+        self.widget_ready = False
+        self.widget_json = None
+        self.applyWidget()
+
         self.applyKeepAwake()
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             1.0, self, "tick:", None, True)
@@ -169,6 +196,24 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
             NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
                 0.8, self, "openPopover:", None, False)
         return self
+
+    @objc.python_method
+    def makeWebView(self, frame, widget):
+        config = WKWebViewConfiguration.alloc().init()
+        ucc = WKUserContentController.alloc().init()
+        ucc.addScriptMessageHandler_name_(self, "lw")
+        if widget:
+            ucc.addUserScript_(WKUserScript.alloc().initWithSource_injectionTime_forMainFrameOnly_(
+                "window.LW_WIDGET = true;", WKUserScriptInjectionTimeAtDocumentStart, True))
+        config.setUserContentController_(ucc)
+        web = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(*frame), config)
+        try:
+            web.setValue_forKey_(False, "drawsBackground")  # transparent: no white flash, frosted widget
+        except Exception:
+            pass
+        page = RESOURCES / "ui" / "index.html"
+        web.loadFileURL_allowingReadAccessToURL_(NSURL.fileURLWithPath_(str(page)), NSURL.fileURLWithPath_(str(page.parent)))
+        return web
 
     def runLoop(self):
         asyncio.set_event_loop(self.loop)
@@ -235,6 +280,15 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
         self.last_json = js
         self.web.evaluateJavaScript_completionHandler_(f"window.lwUpdate({js})", None)
 
+    def pushWidget(self):
+        if not (self.widget_ready and self.widget is not None and self.widget.isVisible()):
+            return
+        js = self.state_json()
+        if js is None or js == self.widget_json:
+            return
+        self.widget_json = js
+        self.widget_web.evaluateJavaScript_completionHandler_(f"window.lwUpdate({js})", None)
+
     def tick_(self, timer):
         phase = self.wd.phase
         self.setIcon_(ICONS.get(phase, "pawprint.fill"))
@@ -244,6 +298,7 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
             self.inBackground(self.updater.check, True)
         if self.popover.isShown():
             self.push()
+        self.pushWidget()
         if SELFTEST:
             self.selftestTick()
 
@@ -252,17 +307,31 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
     def userContentController_didReceiveScriptMessage_(self, controller, message):
         try:
             msg = json.loads(str(message.body()))
-            self.handle(msg)
+            source = message.webView()
+            self.handle(msg, self.widget_web is not None and (source is self.widget_web or source == self.widget_web))
         except Exception:
             log.exception("bad message from page")
 
     @objc.python_method
-    def handle(self, msg):
+    def handle(self, msg, from_widget=False):
         cmd = msg.get("cmd")
-        if cmd == "ready":
+        if cmd == "ready" and from_widget:
+            self.widget_ready = True
+        elif cmd == "ready":
             self.ui_ready = True
-            self.last_json = None
-            self.push()
+        elif cmd == "open":
+            self.openPopover_(None)
+        elif cmd == "widgetMove":
+            self.moveWidget(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
+            return
+        elif cmd == "widgetMoved":
+            origin = self.widget.frame().origin
+            self.settings.widget_x, self.settings.widget_y = int(origin.x), int(origin.y)
+            self.settings.save(SETTINGS)
+        elif cmd == "widgetReset":
+            self.settings.widget_x = self.settings.widget_y = -1
+            self.settings.save(SETTINGS)
+            self.applyWidget()
         elif cmd == "signIn":
             email, password = msg.get("email", "").strip(), msg.get("password", "")
             if email and password:
@@ -279,6 +348,7 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
             self.settings.update(msg.get("data", {}))
             self.settings.save(SETTINGS)
             self.applyKeepAwake()
+            self.applyWidget()
             if self.settings.poll_seconds != before:
                 self.later(self.wd.wake)
         elif cmd == "action":
@@ -304,8 +374,72 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
             self.popover.performClose_(None)
         elif cmd == "quit":
             NSApp.terminate_(None)
-        self.last_json = None
+        self.last_json = self.widget_json = None
         self.push()
+        self.pushWidget()
+
+    # ---------- desktop widget ----------
+
+    @objc.python_method
+    def widgetFrame(self):
+        """Where the widget goes: the saved spot if it's still on a screen, else the top right of the main screen."""
+        w, h = WIDGET_SIZES[self.settings.widget_size]
+        x, y = self.settings.widget_x, self.settings.widget_y
+        if x != -1 and y != -1:
+            for screen in NSScreen.screens():
+                f = screen.frame()
+                if f.origin.x <= x + w / 2 <= f.origin.x + f.size.width and f.origin.y <= y + h / 2 <= f.origin.y + f.size.height:
+                    return (x, y, w, h)
+        v = NSScreen.mainScreen().visibleFrame()
+        return (v.origin.x + v.size.width - w - WIDGET_MARGIN, v.origin.y + v.size.height - h - WIDGET_MARGIN, w, h)
+
+    @objc.python_method
+    def applyWidget(self):
+        if not self.settings.widget_enabled:
+            if self.widget is not None:
+                self.widget.orderOut_(None)
+            return
+        frame = self.widgetFrame()
+        if self.widget is None:
+            self.buildWidget(frame)
+        else:
+            old = self.widget.frame()
+            if (old.size.width, old.size.height) != frame[2:]:
+                self.widget_json = None
+            self.widget.setFrame_display_(NSMakeRect(*frame), True)
+        self.widget.orderFront_(None)
+        self.pushWidget()
+
+    @objc.python_method
+    def buildWidget(self, frame):
+        win = WidgetWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            NSMakeRect(*frame), NSWindowStyleMaskBorderless, NSBackingStoreBuffered, False)
+        win.setOpaque_(False)
+        win.setBackgroundColor_(NSColor.clearColor())
+        win.setHasShadow_(True)
+        win.setReleasedWhenClosed_(False)
+        # Just above the desktop icons, below every normal window, on every Space.
+        win.setLevel_(CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) + 1)
+        win.setCollectionBehavior_(NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary
+                                   | NSWindowCollectionBehaviorIgnoresCycle)
+        w, h = frame[2], frame[3]
+        glass = NSVisualEffectView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
+        glass.setMaterial_(NSVisualEffectMaterialPopover)
+        glass.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
+        glass.setState_(NSVisualEffectStateActive)
+        glass.setWantsLayer_(True)
+        glass.layer().setCornerRadius_(22)
+        glass.layer().setMasksToBounds_(True)
+        self.widget_web = self.makeWebView((0, 0, w, h), True)
+        self.widget_web.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+        glass.addSubview_(self.widget_web)
+        win.setContentView_(glass)
+        self.widget = win
+
+    @objc.python_method
+    def moveWidget(self, dx, dy):
+        o = self.widget.frame().origin
+        self.widget.setFrameOrigin_((o.x + dx, o.y - dy))  # web y grows downwards, screen y upwards
 
     # ---------- bug reports ----------
 
@@ -387,7 +521,7 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
 
     def selftestTick(self):
         elapsed = time.time() - self.selftest_started
-        if self.ui_ready and elapsed > 3 and not getattr(self, "selftest_asked", False):
+        if self.ui_ready and self.widget_ready and elapsed > 3 and not getattr(self, "selftest_asked", False):
             self.selftest_asked = True
             js = ("JSON.stringify({signin: !!document.querySelector('#signinForm'), "
                   "visible: document.querySelector('#v-signin').classList.contains('on'), "
@@ -400,6 +534,20 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
     @objc.python_method
     def selftestResult(self, result, error):
         ok = error is None and result and json.loads(str(result)).get("signin")
+        print(f"SELFTEST popover={result} error={error}", flush=True)
+        self.widget_web.evaluateJavaScript_completionHandler_(
+            "JSON.stringify({title: (document.querySelector('#widget .w-title b') || {}).textContent, "
+            "widgetMode: document.documentElement.classList.contains('widget')})",
+            lambda r, e: self.selftestFinish(ok, r, e))
+
+    @objc.python_method
+    def selftestFinish(self, ok, widget_result, widget_error):
+        w = json.loads(str(widget_result)) if widget_result else {}
+        widget_ok = widget_error is None and w.get("widgetMode") and w.get("title") == "Not signed in"
+        visible = bool(self.widget is not None and self.widget.isVisible())
+        print(f"SELFTEST widget={widget_result} error={widget_error} visible={visible} "
+              f"level={self.widget.level() if self.widget else None}", flush=True)
+        ok = ok and widget_ok and visible
         # Keychain round trip through `security`, with a throwaway entry.
         probe = f"selftest-{os.getpid()}@example.com"
         try:
@@ -408,7 +556,7 @@ class Controller(NSObject, protocols=[objc.protocolNamed("WKScriptMessageHandler
         finally:
             delete_password(probe)
         tls = self.selftestTLS()
-        print(f"SELFTEST page={result} error={error} phase={self.wd.phase} keychain={kc} tls={tls}", flush=True)
+        print(f"SELFTEST popover+widget={ok} phase={self.wd.phase} keychain={kc} tls={tls}", flush=True)
         os._exit(0 if ok and self.wd.phase == "signin" and kc and tls else 1)
 
     @objc.python_method

@@ -31,6 +31,13 @@ The build is for Apple Silicon Macs (M1 and later), macOS 12 or newer.
   to wait for a cycle, how often to check; notifications on the Mac and on your iPhone; open at login; keep the Mac
   awake; sign out.
 
+### Desktop widget
+
+A card on the desktop, behind your windows, showing the robot's status, drawer level, cycles and restarts today,
+with Clean now (and Restart or Try again when it's stuck). Drag it anywhere; click it to open LitterWatch. Settings →
+Desktop widget turns it on or off, switches between Small and Medium, and moves it back to the top right. It's
+LitterWatch's own window, not an Apple widget, so it isn't in the Edit Widgets gallery.
+
 ### iPhone notifications
 
 Install the free [ntfy](https://apps.apple.com/app/ntfy/id1625396347) app. In LitterWatch's Settings, click

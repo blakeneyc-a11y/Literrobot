@@ -73,6 +73,10 @@ class Settings:
     notify_drawer_full: bool = True
     keep_awake: bool = False
     auto_update_check: bool = True
+    widget_enabled: bool = True
+    widget_size: str = "medium"     # small | medium
+    widget_x: int = -1              # bottom-left corner on screen; -1 = top right of the main screen
+    widget_y: int = -1
 
     @classmethod
     def load(cls, path: Path) -> "Settings":
@@ -103,6 +107,8 @@ class Settings:
         self.poll_seconds = max(15, min(900, int(self.poll_seconds)))
         self.fix_codes = [c for c in self.fix_codes if c in FIXABLE]
         self.ntfy_topic = self.ntfy_topic.strip()
+        if self.widget_size not in ("small", "medium"):
+            self.widget_size = "medium"
 
 
 class Watchdog:

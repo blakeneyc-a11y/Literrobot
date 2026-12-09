@@ -59,6 +59,14 @@ Your email, password, ntfy topic, the robot's serial number and account IDs are 
 saying what went wrong, and paste it to whoever is fixing it. A copy is kept in `~/Library/Logs/LitterWatch reports`.
 When LitterWatch can't connect or has given up, the same button is on the Status tab.
 
+## Run it without the Mac (server)
+
+`litterwatch/server.py` runs the same watchdog on a Linux server, with the same interface as a web page behind a
+password, so it keeps working when the Mac is off. [server/ORACLE.md](server/ORACLE.md) is a step-by-step guide for
+Oracle Cloud's free tier; `server/install.sh` sets up any Ubuntu 24.04 machine in one command (systemd service,
+Caddy for HTTPS, firewall). Only one copy should fix the robot: turn off automatic fixing in the Mac app if the
+server is running.
+
 ## Limits
 
 - LitterWatch only works while the Mac is awake. Turn on **Keep the Mac awake** in Settings, or use a Mac that

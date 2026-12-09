@@ -25,6 +25,7 @@ jobs:
         run: |
           python tests/test_core.py
           python tests/test_report_updater.py
+          python tests/test_server.py
 
       - name: Set the version (1.0.<build number>)
         run: |

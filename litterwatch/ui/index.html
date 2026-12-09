@@ -171,6 +171,12 @@ select { width: auto; padding: 4px 8px; }
 .minor { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--sub); }
 /* desktop widget (the same page, opened in the desktop panel) */
 #widget { display: none; }
+html.web body { max-width: 460px; margin: 0 auto; height: 100dvh; }
+html.web header { padding-top: max(14px, env(safe-area-inset-top)); }
+html.web main { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+.sheet { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: grid; place-items: center; padding: 16px; z-index: 10; }
+.sheet-card { background: var(--card); border-radius: 14px; padding: 14px; width: 100%; max-width: 420px; display: grid; gap: 10px; }
+.sheet-card textarea { width: 100%; height: 240px; font: 11px/1.35 ui-monospace, Menlo, monospace; border: 1px solid var(--field-line); border-radius: 8px; padding: 8px; background: var(--field); color: var(--text); }
 html.widget, html.widget body { background: transparent; }
 html.widget .app, html.widget .toast { display: none; }
 html.widget #widget { display: flex; flex-direction: column; gap: 10px; width: 100vw; height: 100vh; padding: 14px 15px; border-radius: 22px; overflow: hidden; }
@@ -229,7 +235,62 @@ html.widget.demo #widget { background: color-mix(in srgb, var(--card) 72%, trans
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const send = (msg) => { try { window.webkit.messageHandlers.lw.postMessage(JSON.stringify(msg)); } catch (e) { demoHandle(msg); } };
+const WEB = !!window.LW_WEB;   // served by the LitterWatch server rather than the Mac app
+if (WEB) document.documentElement.classList.add("web");
+const send = (msg) => {
+  if (WEB) { webSend(msg); return; }
+  try { window.webkit.messageHandlers.lw.postMessage(JSON.stringify(msg)); } catch (e) { demoHandle(msg); }
+};
+async function webSend(msg) {
+  if (msg.cmd === "ready") { poll(); return; }
+  if (msg.cmd === "openLog") { window.open("/api/log", "_blank"); return; }
+  if (msg.cmd === "quit" || msg.cmd === "close") return;
+  try {
+    const r = await fetch("/api/cmd", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(msg), credentials: "same-origin" });
+    if (r.status === 401) { location.href = "/login"; return; }
+    const data = await r.json().catch(() => ({}));
+    if (msg.cmd === "logout") { location.href = "/login"; return; }
+    if (data.report) await showReport(data.report);
+    else if (data.toast) toast(data.toast);
+  } catch (e) { toast("Couldn't reach your LitterWatch server."); }
+  poll();
+}
+let pollFails = 0;
+async function poll() {
+  clearTimeout(poll.t);
+  try {
+    const r = await fetch("/api/state", { credentials: "same-origin", cache: "no-store" });
+    if (r.status === 401) { location.href = "/login"; return; }
+    pollFails = 0;
+    window.lwUpdate(await r.json());
+  } catch (e) {
+    if (++pollFails === 3) toast("Can't reach your LitterWatch server. Still trying.");
+  }
+  poll.t = setTimeout(poll, document.hidden ? 15000 : 3000);
+}
+document.addEventListener("visibilitychange", () => { if (WEB && !document.hidden) poll(); });
+// Copying needs a fresh tap on iPhone after a network request, so offer the text if the first try is refused.
+async function showReport(text) {
+  try { await navigator.clipboard.writeText(text); toast("Bug report copied. Paste it into your message."); return; }
+  catch (e) { /* fall through to the box */ }
+  const box = document.createElement("div");
+  box.className = "sheet";
+  box.innerHTML = `<div class="sheet-card"><b>Bug report</b><textarea readonly></textarea>
+    <div class="actions"><button class="btn primary inline" data-sheet="copy">Copy</button><button class="btn" data-sheet="close">Close</button></div></div>`;
+  $("textarea", box).value = text;
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-sheet]");
+    if (!b) return;
+    if (b.dataset.sheet === "copy") {
+      const ta = $("textarea", box); ta.select();
+      try { await navigator.clipboard.writeText(text); } catch (err) { document.execCommand("copy"); }
+      toast("Bug report copied. Paste it into your message.");
+    }
+    box.remove();
+  });
+  document.body.appendChild(box);
+}
 
 let S = null;          // latest state from the app
 const WIDGET = !!window.LW_WIDGET || new URLSearchParams(location.search).has("widget");
@@ -434,6 +495,7 @@ function sw(key, on) { return `<label class="switch"><input type="checkbox" data
 function renderSettings() {
   if (editing) return;
   const st = S.settings, a = S.app || {};
+  const server = a.platform === "server";
   const polls = [[30, "30 seconds"], [60, "minute"], [120, "2 minutes"], [300, "5 minutes"]];
   $("#v-settings").innerHTML = `
     <div class="label" style="margin-top:2px">Automatic fixing</div>
@@ -454,7 +516,7 @@ function renderSettings() {
 
     <div class="label">Notifications</div>
     <div class="card">
-      <div class="row"><div class="grow">On this Mac</div>${sw("mac_notifications", st.mac_notifications)}</div>
+      ${server ? "" : `<div class="row"><div class="grow">On this Mac</div>${sw("mac_notifications", st.mac_notifications)}</div>`}
       <div class="row" style="display:block">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><div class="grow" style="flex:1">On your iPhone<span class="hint">Uses the free ntfy app. Subscribe to this topic in it.</span></div></div>
         <div style="display:flex;gap:6px">
@@ -468,7 +530,7 @@ function renderSettings() {
       <div class="row"><div class="grow">When the drawer is full</div>${sw("notify_drawer_full", st.notify_drawer_full)}</div>
     </div>
 
-    <div class="label">Desktop widget</div>
+    ${server ? "" : `<div class="label">Desktop widget</div>
     <div class="card">
       <div class="row"><div class="grow">Show on the desktop<span class="hint">Sits behind your windows. Drag it to move it; click it to open LitterWatch.</span></div>${sw("widget_enabled", st.widget_enabled)}</div>
       <div class="row"><div class="grow">Size</div>
@@ -480,7 +542,7 @@ function renderSettings() {
     <div class="card">
       <div class="row"><div class="grow">Open at login</div><label class="switch"><input type="checkbox" data-app="openAtLogin" ${a.openAtLogin ? "checked" : ""}><span></span></label></div>
       <div class="row"><div class="grow">Keep the Mac awake<span class="hint">LitterWatch can only help while the Mac is awake. The screen can still sleep.</span></div>${sw("keep_awake", st.keep_awake)}</div>
-    </div>
+    </div>`}
 
     <div class="label">Account</div>
     <div class="card">
@@ -490,8 +552,13 @@ function renderSettings() {
     <div class="label">Updates</div>
     <div class="card">
       ${updateRow()}
-      <div class="row"><div class="grow">Check automatically<span class="hint">Every 6 hours, and tells you when there's a new version</span></div>${sw("auto_update_check", st.auto_update_check)}</div>
+      <div class="row"><div class="grow">Check automatically<span class="hint">${server ? "Once a day" : "Every 6 hours, and tells you when there's a new version"}</span></div>${sw("auto_update_check", st.auto_update_check)}</div>
     </div>
+    ${server ? `<div class="label">This page</div>
+    <div class="card">
+      <div class="row"><div class="grow">Signed in on this device<span class="hint">To change the page password, run sudo litterwatch-password on the server.</span></div>
+        <button class="btn small" data-act-app="logout">Sign out</button></div>
+    </div>` : ""}
 
     <div class="label">Help</div>
     <div class="card">
@@ -500,9 +567,9 @@ function renderSettings() {
     </div>
     <div class="actions" style="margin-top:14px">
       <button class="btn" data-act-app="openLog">Open log</button>
-      <button class="btn" data-act-app="quit">Quit LitterWatch</button>
+      ${server ? "" : `<button class="btn" data-act-app="quit">Quit LitterWatch</button>`}
     </div>
-    <div class="foot">LitterWatch ${esc(a.version || "")} · Not made by Whisker</div>`;
+    <div class="foot">LitterWatch ${esc(a.version || "")}${server ? " (server)" : ""} · Not made by Whisker</div>`;
 }
 
 /* ---------- sign in ---------- */
@@ -521,7 +588,7 @@ function renderSignin() {
         <div class="error">${esc(S.message || "")}</div>
         <button class="btn primary wide" type="submit">Sign in</button>
       </form>
-      <div class="note">Your password is kept in your Mac's Keychain and only sent to Whisker.</div>
+      <div class="note">${WEB ? "Your password is kept on your LitterWatch server" : "Your password is kept in your Mac's Keychain"} and only sent to Whisker.</div>
     </div>`;
   $("#email").value = S.settings.email || "";
   $("#signinForm").addEventListener("submit", (e) => {
@@ -650,7 +717,7 @@ document.addEventListener("click", (e) => {
       editing = false; setSetting("ntfy_topic", topic); renderSettings(); toast("New topic made. Subscribe to it in ntfy.");
       return;
     }
-    if (a === "testNotify") toast("Test sent");
+    if (a === "testNotify" && !WEB) toast("Test sent");
     send({ cmd: a });
     return;
   }
@@ -692,7 +759,7 @@ function demoHandle(msg) {
   if (msg.cmd === "settings") Object.assign(S.settings, msg.data);
 }
 send({ cmd: "ready" });
-if (!window.webkit?.messageHandlers?.lw) {
+if (!WEB && !window.webkit?.messageHandlers?.lw) {
   window.__demo = true;
   document.documentElement.classList.add("demo");
   const phase = new URLSearchParams(location.search).get("phase") || "ok";
